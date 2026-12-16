@@ -53,3 +53,13 @@ npm start
 The Express server serves the built Vite app and API from the same origin. Keep
 `.env` private; it is excluded from version control. In production, serve the app
 over HTTPS so the admin session cookie is marked secure.
+
+## Deploy to Vercel
+
+1. Import the GitHub repository into Vercel with this project as the root directory.
+2. Add `MONGODB_URI`, `ADMIN_ACCESS_CODE`, `SESSION_SECRET`, and the AI provider
+   keys you use (`GEMINI_API_KEY` and/or `GROQ_API_KEY`) in the Vercel project's
+   Environment Variables for Preview and Production. Do not upload `.env`.
+3. Configure MongoDB to accept connections from your Vercel deployment.
+4. Deploy. `vercel.json` builds the Vite client into `dist` and routes `/api/*`
+   requests to the Express function.

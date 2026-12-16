@@ -1,0 +1,60 @@
+import 'dotenv/config';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import cookieParser from 'cookie-parser';
+import express from 'express';
+import mongoose from 'mongoose';
+import apiRouter from './routes/api.js';
+
+const app = express();
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
+let databaseConnection;
+
+export function connectToDatabase() {
+  const uri = process.env.MONGODB_URI;
+  if (!uri) return Promise.resolve(false);
+  if (mongoose.connection.readyState === 1) return Promise.resolve(true);
+
+  if (!databaseConnection) {
+    databaseConnection = mongoose.connect(uri)
+      .then(() => true)
+      .catch((error) => {
+        databaseConnection = undefined;
+        throw error;
+      });
+  }
+  return databaseConnection;
+}
+
+app.disable('x-powered-by');
+app.use(express.json({ limit: '5mb' }));
+app.use(cookieParser());
+app.use(async (_req, _res, next) => {
+  try {
+    await connectToDatabase();
+    next();
+  } catch (error) {
+    next(error);
+  }
+});
+app.use('/api', apiRouter);
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API route not found.' });
+});
+
+if (process.env.NODE_ENV === 'production' && process.env.VERCEL !== '1') {
+  const distDir = path.resolve(currentDir, '..', 'dist');
+  app.use(express.static(distDir));
+  app.get('*', (_req, res) => res.sendFile(path.join(distDir, 'index.html')));
+}
+
+app.use((err, _req, res, _next) => {
+  console.error('Request failed:', err.message);
+  if (res.headersSent) return;
+  const status = err.status || 500;
+  res.status(status).json({
+    error: status >= 500 ? 'The server could not complete the request.' : err.message
+  });
+});
+
+export default app;
