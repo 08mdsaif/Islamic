@@ -1,0 +1,28 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+body {
+      font-family: 'Noto Sans Devanagari', 'Plus Jakarta Sans', sans-serif;
+      background-color: #f8f5ee;
+      background-image: radial-gradient(rgba(197, 155, 39, 0.16) 1px, transparent 1px);
+      background-size: 24px 24px;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html[dir="rtl"] body {
+      font-family: 'Noto Nastaliq Urdu', 'Amiri', 'Noto Sans Devanagari', sans-serif;
+    }
+    html.dark body {
+      background-color: #071712;
+      background-image: radial-gradient(rgba(234, 179, 8, 0.08) 1px, transparent 1px);
+    }
+    .hero-islamic-bg {
+      background: linear-gradient(135deg, #064e3b 0%, #043927 55%, #022418 100%);
+    }
+    .font-arabic { font-family: 'Amiri', serif; line-height: 2.1; }
+    .font-urdu { font-family: 'Noto Nastaliq Urdu', serif; line-height: 2.2; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #ffffff !important; color: #000000 !important; padding-bottom: 0 !important; }
+    }
