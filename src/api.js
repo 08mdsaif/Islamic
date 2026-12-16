@@ -4,10 +4,11 @@ export async function apiRequest(path, options = {}) {
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(path, {
+  const apiBaseUrl = __DEV_API_PROXY__ ? '' : __BACKEND_URL__;
+  const response = await fetch(`${apiBaseUrl}${path}`, {
     ...options,
     headers,
-    credentials: 'same-origin'
+    credentials: 'include'
   });
   const responseText = await response.text();
   let payload = {};

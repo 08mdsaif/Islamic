@@ -1,8 +1,14 @@
 import app, { connectToDatabase } from './app.js';
+import { isApiAlreadyRunning } from './devServer.js';
 
 const port = Number(process.env.PORT) || 3001;
 
 async function start() {
+  if (await isApiAlreadyRunning(port)) {
+    console.log(`API is already healthy on port ${port}; reusing it.`);
+    return;
+  }
+
   if (process.env.MONGODB_URI) {
     await connectToDatabase();
     console.log('Connected to MongoDB.');

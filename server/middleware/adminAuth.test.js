@@ -34,6 +34,35 @@ test('admin session cookie is signed and validated', () => {
   assert.equal(hasAdminSession({ cookies: { ip_admin_session: `${token}tampered` } }), false);
 });
 
+test('admin cookie supports configured cross-origin production deployments', () => {
+  const previous = {
+    frontendUrl: process.env.FRONTEND_URL,
+    backendUrl: process.env.BACKEND_URL,
+    nodeEnv: process.env.NODE_ENV
+  };
+  process.env.FRONTEND_URL = 'https://frontend.example';
+  process.env.BACKEND_URL = 'https://backend.example';
+  process.env.NODE_ENV = 'production';
+
+  try {
+    let options;
+    issueAdminSession({
+      cookie(_name, _value, cookieOptions) {
+        options = cookieOptions;
+      }
+    });
+    assert.equal(options.sameSite, 'none');
+    assert.equal(options.secure, true);
+  } finally {
+    if (previous.frontendUrl === undefined) delete process.env.FRONTEND_URL;
+    else process.env.FRONTEND_URL = previous.frontendUrl;
+    if (previous.backendUrl === undefined) delete process.env.BACKEND_URL;
+    else process.env.BACKEND_URL = previous.backendUrl;
+    if (previous.nodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous.nodeEnv;
+  }
+});
+
 test('protected routes reject requests without a valid admin session', () => {
   let statusCode;
   let payload;

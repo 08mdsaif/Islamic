@@ -32,13 +32,23 @@ function isValidSession(token) {
   }
 }
 
-function secureCookieOptions() {
+function cookieSecurityOptions() {
+  const crossOriginDeployment = process.env.FRONTEND_URL
+    && process.env.BACKEND_URL
+    && new URL(process.env.FRONTEND_URL).origin !== new URL(process.env.BACKEND_URL).origin;
+
   return {
     httpOnly: true,
-    sameSite: 'strict',
+    sameSite: process.env.NODE_ENV === 'production' && crossOriginDeployment ? 'none' : 'strict',
     secure: process.env.NODE_ENV === 'production',
-    maxAge: SESSION_DURATION_MS,
     path: '/api'
+  };
+}
+
+function secureCookieOptions() {
+  return {
+    ...cookieSecurityOptions(),
+    maxAge: SESSION_DURATION_MS
   };
 }
 
@@ -56,12 +66,7 @@ export function issueAdminSession(res) {
 }
 
 export function clearAdminSession(res) {
-  res.clearCookie(SESSION_COOKIE, {
-    httpOnly: true,
-    sameSite: 'strict',
-    secure: process.env.NODE_ENV === 'production',
-    path: '/api'
-  });
+  res.clearCookie(SESSION_COOKIE, cookieSecurityOptions());
 }
 
 export function hasAdminSession(req) {

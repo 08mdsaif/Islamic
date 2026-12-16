@@ -27,6 +27,43 @@ export function connectToDatabase() {
 }
 
 app.disable('x-powered-by');
+const frontendOrigin = process.env.FRONTEND_URL
+  ? new URL(process.env.FRONTEND_URL).origin
+  : undefined;
+
+app.use('/api', (req, res, next) => {
+  const origin = req.get('Origin');
+  let allowedOrigin;
+
+  if (origin) {
+    let requestOrigin;
+    try {
+      requestOrigin = new URL(origin);
+    } catch {
+      return res.status(403).json({ error: 'Request origin is not allowed.' });
+    }
+
+    const isConfiguredOrigin = requestOrigin.origin === frontendOrigin;
+    const isSameHost = !frontendOrigin && requestOrigin.host === req.get('host');
+    const isLocalDevelopmentOrigin = process.env.NODE_ENV !== 'production'
+      && ['localhost', '127.0.0.1', '[::1]'].includes(requestOrigin.hostname);
+    allowedOrigin = isConfiguredOrigin || isSameHost || isLocalDevelopmentOrigin;
+    if (!allowedOrigin) {
+      return res.status(403).json({ error: 'Request origin is not allowed.' });
+    }
+
+    if (frontendOrigin || isLocalDevelopmentOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', requestOrigin.origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.vary('Origin');
+    }
+  }
+
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
 app.use(express.json({ limit: '5mb' }));
 app.use(cookieParser());
 app.use(async (_req, _res, next) => {
