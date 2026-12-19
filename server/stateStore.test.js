@@ -52,11 +52,11 @@ test('prefers domain documents and hides saved GPS from unauthenticated reads', 
   const connection = createConnection(documents);
   const { data, migratedKeys } = await readAppState(
     connection,
-    {
+    Promise.resolve({
       ip_topics_pool: 'stale local copy',
       ip_festivals: '[{"title":"legacy"}]',
       ip_saved_gps: '{"lat":3,"lng":4}'
-    },
+    }),
     false
   );
 

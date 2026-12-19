@@ -9,6 +9,12 @@ import apiRouter from './routes/api.js';
 const app = express();
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 let databaseConnection;
+const databaseIndependentRoutes = new Set([
+  'GET /api/admin/session',
+  'POST /api/admin/verify',
+  'POST /api/admin/logout',
+  'POST /api/ai/generate'
+]);
 
 export function connectToDatabase() {
   const uri = process.env.MONGODB_URI;
@@ -66,12 +72,17 @@ app.use('/api', (req, res, next) => {
 });
 app.use(express.json({ limit: '5mb' }));
 app.use(cookieParser());
-app.use(async (_req, _res, next) => {
+app.use(async (req, res, next) => {
+  if (databaseIndependentRoutes.has(`${req.method} ${req.path}`)) return next();
+
   try {
     await connectToDatabase();
     next();
   } catch (error) {
-    next(error);
+    console.error('MongoDB connection failed:', error.message);
+    res.status(503).json({
+      error: 'MongoDB connection failed. Check MONGODB_URI, Atlas Network Access, and database credentials.'
+    });
   }
 });
 app.use('/api', apiRouter);

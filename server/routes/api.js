@@ -32,6 +32,9 @@ const geminiModels = [
 ];
 const groqModel = 'openai/gpt-oss-20b';
 const aiSystemPrompt = 'You are an authentic, respectful Islamic scholar and educator. Provide accurate Quranic Arabic verses with diacritics (Tashkeel), authentic Sahih Hadith references, and clear translations in Hindi, Urdu, and English. Return strictly valid JSON matching the requested schema.';
+const mongoUnavailableMessage = () => process.env.MONGODB_URI
+  ? 'MongoDB is configured but not connected. Check Atlas Network Access, database credentials, and deployment logs.'
+  : 'MONGODB_URI is missing from the server environment. Add it to the deployment environment variables and redeploy.';
 const aiSchemas = {
   ayat: {
     type: 'OBJECT',
@@ -250,7 +253,8 @@ router.get('/health', (_req, res) => {
   };
   res.json({
     status: 'ok',
-    database: AppState.db.readyState === 1 ? 'connected' : 'local',
+    database: AppState.db.readyState === 1 ? 'connected' : 'disconnected',
+    mongoConfigured: Boolean(process.env.MONGODB_URI),
     aiConfigured: aiProviders.gemini || aiProviders.groq,
     aiProviders,
     adminConfigured: Boolean(process.env.ADMIN_ACCESS_CODE)
@@ -279,13 +283,15 @@ router.post('/admin/logout', (_req, res) => {
 
 router.get('/state', async (_req, res, next) => {
   if (AppState.db.readyState !== 1) {
-    return res.json({ persistence: 'local', data: {} });
+    return res.status(503).json({ error: mongoUnavailableMessage() });
   }
   try {
-    const state = await AppState.findById('global').lean();
+    const legacyData = AppState.findById('global')
+      .lean()
+      .then((state) => state?.data || {});
     const { data, migratedKeys } = await readAppState(
       AppState.db,
-      state?.data || {},
+      legacyData,
       hasAdminSession(_req)
     );
     res.json({ persistence: 'mongodb', data, migratedKeys });

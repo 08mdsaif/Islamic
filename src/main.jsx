@@ -5,6 +5,13 @@ import { initializePersistence } from './persistence.js';
 import './index.css';
 
 const root = createRoot(document.getElementById('root'));
+root.render(
+  <main role="status" className="min-h-screen grid place-content-center gap-4 bg-emerald-950 p-6 text-center text-white">
+    <div aria-hidden="true" className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-amber-300/25 border-t-amber-300" />
+    <h1 className="text-xl font-bold">Connecting to MongoDB…</h1>
+    <p className="text-sm text-emerald-100">लोड हो रहा है · Loading your saved data</p>
+  </main>
+);
 const renderApp = () => root.render(
   <React.StrictMode>
     <IslamicPortalApp />

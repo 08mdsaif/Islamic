@@ -306,6 +306,25 @@ test('Groq is used directly when no Gemini key is configured', async () => {
   }
 });
 
+test('MongoDB bootstrap explains when the deployment URI is missing', async () => {
+  const mongoUri = process.env.MONGODB_URI;
+  delete process.env.MONGODB_URI;
+
+  try {
+    const response = await originalFetch(`${baseUrl}/api/state`);
+    assert.equal(response.status, 503);
+    assert.match((await response.json()).error, /MONGODB_URI is missing from the server environment/);
+
+    const health = await originalFetch(`${baseUrl}/api/health`);
+    const status = await health.json();
+    assert.equal(status.mongoConfigured, false);
+    assert.equal(status.database, 'disconnected');
+  } finally {
+    if (mongoUri === undefined) delete process.env.MONGODB_URI;
+    else process.env.MONGODB_URI = mongoUri;
+  }
+});
+
 test('community notes are not reported as saved when MongoDB is unavailable', async () => {
   const response = await originalFetch(`${baseUrl}/api/communitynotes`, {
     method: 'POST',

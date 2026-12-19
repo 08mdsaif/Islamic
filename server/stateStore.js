@@ -44,7 +44,7 @@ function encodeStateValue(value) {
   return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
-export async function readAppState(connection, legacyData, isAdmin) {
+export async function readAppState(connection, legacyDataSource, isAdmin) {
   const documentRefs = new Map();
   for (const location of Object.values(stateStorage).filter((value) =>
     isAdmin || !value.adminOnly
@@ -58,14 +58,16 @@ export async function readAppState(connection, legacyData, isAdmin) {
     }
   }
 
-  const documents = new Map(
-    await Promise.all(
+  const [documentEntries, legacyData] = await Promise.all([
+    Promise.all(
       [...documentRefs].map(async ([documentKey, { collection, id }]) => [
         documentKey,
         await connection.collection(collection).findOne({ _id: id })
       ])
-    )
-  );
+    ),
+    Promise.resolve(legacyDataSource)
+  ]);
+  const documents = new Map(documentEntries);
   const data = {};
   const migratedKeys = [];
 
