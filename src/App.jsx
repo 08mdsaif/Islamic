@@ -1,6 +1,12 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest, generateStructured } from './api.js';
-import { notifyAdminSession } from './persistence.js';
+import {
+  flushAppState,
+  getAppValue,
+  notifyAdminSession,
+  setAppValue
+} from './persistence.js';
+import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './qibla.js';
 
 // ==================== 1. NOAA ASTRONOMICAL SOLAR & PRAYER ENGINE ====================
     function to12Hr(t24) {
@@ -89,33 +95,6 @@ import { notifyAdminSession } from './persistence.js';
       };
     }
 
-    function computeQiblaBearing(lat, lng) {
-      const d2r = Math.PI / 180;
-      const r2d = 180 / Math.PI;
-      const kaabaLat = 21.4225 * d2r;
-      const kaabaLng = 39.8262 * d2r;
-      const uLat = lat * d2r;
-      const uLng = lng * d2r;
-      const dLng = kaabaLng - uLng;
-      const y = Math.sin(dLng);
-      const x = Math.cos(uLat) * Math.tan(kaabaLat) - Math.sin(uLat) * Math.cos(dLng);
-      return Number((((Math.atan2(y, x) * r2d) + 360) % 360).toFixed(1));
-    }
-
-    function getCardinalDirection(deg) {
-      const dirs = [
-        { hi: 'उत्तर (N)', ur: 'شمال (N)', en: 'North (N)' },
-        { hi: 'उत्तर-पूर्व (NE)', ur: 'شمال مشرق (NE)', en: 'NE' },
-        { hi: 'पूर्व (E)', ur: 'مشرق (E)', en: 'East (E)' },
-        { hi: 'दक्षिण-पूर्व (SE)', ur: 'جنوب مشرق (SE)', en: 'SE' },
-        { hi: 'दक्षिण (S)', ur: 'جنوب (S)', en: 'South (S)' },
-        { hi: 'दक्षिण-पश्चिम (SW)', ur: 'جنوب مغرب (SW)', en: 'SW' },
-        { hi: 'पश्चिम (W)', ur: 'مغرب (W)', en: 'West (W)' },
-        { hi: 'उत्तर-पश्चिम (NW)', ur: 'شمال مغرب (NW)', en: 'NW' }
-      ];
-      return dirs[Math.round(deg / 45) % 8];
-    }
-
     // ==================== 2. SYNCHRONIZED HIJRI <-> GREGORIAN <-> HINDI ENGINE ====================
     const hijriAnchorEpoch = { hijriYear: 1448, hijriMonthIdx: 8, hijriDay: 1, gregYear: 2027, gregMonthIdx: 1, gregDay: 8 };
     const hijriMonthLengths = [30, 29, 30, 29, 30, 29, 30, 29, 30, 29, 30, 29];
@@ -183,9 +162,9 @@ import { notifyAdminSession } from './persistence.js';
     function readUploadedFile(file) {
       return new Promise((resolve, reject) => {
         if (!file) return reject(new Error('No file selected'));
-        const maxBytes = 4.5 * 1024 * 1024; // ~4.5 MB safe localStorage threshold
+        const maxBytes = 4.5 * 1024 * 1024;
         if (file.size > maxBytes) {
-          return reject(new Error('फ़ाइल 4.5 MB से छोटी चुनें ताकि ब्राउज़र में सुरक्षित सहेजी जा सके।'));
+          return reject(new Error('फ़ाइल 4.5 MB से छोटी चुनें ताकि MongoDB में सुरक्षित सहेजी जा सके।'));
         }
         const isText = file.type.startsWith('text/') || /\.(txt|md|csv|json)$/i.test(file.name);
         const reader = new FileReader();
@@ -280,6 +259,19 @@ import { notifyAdminSession } from './persistence.js';
         impHeading: 'महत्वपूर्ण विषय (Important Topics - अनलिमिटेड शीट)',
         libHeading: 'इस्लामिक लाइब्रेरी (किताबें, नूरानी क़ायदा, फोटो, PDF व लिंक)',
         qiblaTitle: 'खाना-ए-काबा (मक्का मुकर्रमा) दिशा',
+        compassEnable: 'लाइव कंपास चालू करें',
+        compassStop: 'कंपास रोकें',
+        compassIdle: 'क़िब्ला की लाइव दिशा देखने के लिए कंपास चालू करें।',
+        compassWaiting: 'दिशा सेंसर से जानकारी का इंतज़ार...',
+        compassLive: 'लाइव कंपास चालू',
+        compassInsecure: 'लाइव सेंसर के लिए HTTPS साइट खोलें।',
+        compassDenied: 'कंपास की अनुमति नहीं मिली। ब्राउज़र सेटिंग में अनुमति दें।',
+        compassUnsupported: 'इस डिवाइस पर लाइव कंपास उपलब्ध नहीं है। दिखाया कोण चुने हुए स्थान का है।',
+        compassError: 'कंपास सेंसर शुरू नहीं हो सका।',
+        compassBearing: 'क़िब्ला कोण',
+        compassLocation: 'चुना हुआ स्थान',
+        compassHeading: 'डिवाइस दिशा',
+        compassCalibration: 'फ़ोन सपाट रखें; दिशा अस्थिर हो तो फ़ोन को 8 के आकार में घुमाकर कैलिब्रेट करें।',
         openHere: 'यहीं खोलें / पढ़ें', watchHere: 'वीडियो देखें', viewFile: 'फ़ाइल / फोटो देखें', uploadFile: 'फ़ाइल / फोटो अपलोड',
         edit: 'Edit', save: 'सेव करें', cancel: 'रद्द करें', close: 'बंद करें', deleteLbl: 'हटाएँ'
       },
@@ -323,6 +315,19 @@ import { notifyAdminSession } from './persistence.js';
         impHeading: 'اہم موضوعات (Important Topics - لامحدود شیٹ)',
         libHeading: 'اسلامی لائبریری (کتابیں، نورانی قاعدہ، تصویر، PDF اور لنکس)',
         qiblaTitle: 'خانہ کعبہ (مکہ مکرمہ) کی سمت',
+        compassEnable: 'لائیو کمپاس شروع کریں',
+        compassStop: 'کمپاس روکیں',
+        compassIdle: 'قبلہ کی لائیو سمت دیکھنے کے لیے کمپاس شروع کریں۔',
+        compassWaiting: 'سمت کے سینسر سے معلومات کا انتظار...',
+        compassLive: 'لائیو کمپاس فعال',
+        compassInsecure: 'لائیو سینسر کے لیے HTTPS سائٹ کھولیں۔',
+        compassDenied: 'کمپاس کی اجازت نہیں ملی۔ براؤزر کی ترتیبات میں اجازت دیں۔',
+        compassUnsupported: 'اس ڈیوائس پر لائیو کمپاس دستیاب نہیں۔ دکھایا گیا زاویہ منتخب مقام کا ہے۔',
+        compassError: 'کمپاس سینسر شروع نہیں ہو سکا۔',
+        compassBearing: 'قبلہ کا زاویہ',
+        compassLocation: 'منتخب مقام',
+        compassHeading: 'ڈیوائس کی سمت',
+        compassCalibration: 'فون ہموار رکھیں؛ سمت غیر مستحکم ہو تو فون کو آٹھ کی شکل میں گھما کر کیلیبریٹ کریں۔',
         openHere: 'یہیں کھولیں / پڑھیں', watchHere: 'ویڈیو دیکھیں', viewFile: 'فائل / تصویر دیکھیں', uploadFile: 'فائل / تصویر اپلوڈ',
         edit: 'ترمیم', save: 'محفوظ کریں', cancel: 'منسوخ کریں', close: 'بند کریں', deleteLbl: 'حذف کریں'
       },
@@ -366,6 +371,19 @@ import { notifyAdminSession } from './persistence.js';
         impHeading: 'Important Topics (Unlimited Sheet)',
         libHeading: 'Islamic Library',
         qiblaTitle: 'Direction of Holy Kaaba (Makkah)',
+        compassEnable: 'Enable live compass',
+        compassStop: 'Stop compass',
+        compassIdle: 'Enable the compass to see the live Qibla direction.',
+        compassWaiting: 'Waiting for compass sensor...',
+        compassLive: 'Live compass active',
+        compassInsecure: 'Open the site over HTTPS to use the live sensor.',
+        compassDenied: 'Compass permission was denied. Allow it in your browser settings.',
+        compassUnsupported: 'Live compass is unavailable on this device. The bearing shown is for the selected location.',
+        compassError: 'The compass sensor could not be started.',
+        compassBearing: 'Qibla bearing',
+        compassLocation: 'Selected location',
+        compassHeading: 'Device heading',
+        compassCalibration: 'Hold the phone flat. If the heading drifts, move it in a figure-eight to calibrate.',
         openHere: 'Open / Read Here', watchHere: 'Watch Video', viewFile: 'View File / Photo', uploadFile: 'Upload File / Photo',
         edit: 'Edit', save: 'Save', cancel: 'Cancel', close: 'Close', deleteLbl: 'Delete'
       }
@@ -506,7 +524,7 @@ import { notifyAdminSession } from './persistence.js';
     // ==================== 6. MAIN REACT APP ====================
     function IslamicPortalApp() {
       const bootNow = new Date();
-      const [uiLang, setUiLang] = useState(() => localStorage.getItem('ip_ui_lang') || 'hi');
+      const [uiLang, setUiLang] = useState(() => getAppValue('ip_ui_lang') || 'hi');
       const [darkMode, setDarkMode] = useState(false);
       const [isAdmin, setIsAdmin] = useState(false);
 
@@ -525,27 +543,27 @@ import { notifyAdminSession } from './persistence.js';
       // Location & GPS State
       const [cityKey, setCityKey] = useState('delhi');
       const [gpsLocation, setGpsLocation] = useState(() => {
-        try { return JSON.parse(localStorage.getItem('ip_saved_gps') || 'null'); } catch { return null; }
+        try { return JSON.parse(getAppValue('ip_saved_gps') || 'null'); } catch { return null; }
       });
       const [gpsStatus, setGpsStatus] = useState('📍 नई दिल्ली (28.6139, 77.2090)');
       const [gpsLoading, setGpsLoading] = useState(false);
       const [isHanafi, setIsHanafi] = useState(true);
-      const [hijriOffset, setHijriOffset] = useState(() => parseInt(localStorage.getItem('ip_hijri_offset') || '0', 10));
+      const [hijriOffset, setHijriOffset] = useState(() => parseInt(getAppValue('ip_hijri_offset') || '0', 10));
       const [nowTime, setNowTime] = useState(new Date());
       const [aiConfigured, setAiConfigured] = useState(false);
       const [aiProviders, setAiProviders] = useState({ gemini: false, groq: false });
       const [aiProviderPreference, setAiProviderPreference] = useState(() => {
-        const savedProvider = localStorage.getItem('ip_ai_provider');
+        const savedProvider = getAppValue('ip_ai_provider');
         return ['auto', 'gemini', 'groq'].includes(savedProvider) ? savedProvider : 'auto';
       });
-      const [contentMode, setContentMode] = useState(() => localStorage.getItem('ip_content_mode') || 'auto');
+      const [contentMode, setContentMode] = useState(() => getAppValue('ip_content_mode') || 'auto');
       const [aiLoadingField, setAiLoadingField] = useState('');
 
       // Today's Topic, Ayat & Hadith States
       const [topicsPool, setTopicsPool] = useState(() => {
-        try { return JSON.parse(localStorage.getItem('ip_topics_pool') || 'null') || INITIAL_TOPICS; } catch { return INITIAL_TOPICS; }
+        try { return JSON.parse(getAppValue('ip_topics_pool') || 'null') || INITIAL_TOPICS; } catch { return INITIAL_TOPICS; }
       });
-      const [activeTopicIdx, setActiveTopicIdx] = useState(() => parseInt(localStorage.getItem('ip_active_topic_idx') || '0', 10));
+      const [activeTopicIdx, setActiveTopicIdx] = useState(() => parseInt(getAppValue('ip_active_topic_idx') || '0', 10));
       const [studioQuery, setStudioQuery] = useState('');
       const [studioForm, setStudioForm] = useState({
         catHi: '', catUr: '', catEn: '',
@@ -555,13 +573,13 @@ import { notifyAdminSession } from './persistence.js';
       });
 
       const [dailyAyat, setDailyAyat] = useState(() => {
-        try { return JSON.parse(localStorage.getItem('ip_daily_ayat') || 'null') || DEFAULT_DAILY_AYAT; } catch { return DEFAULT_DAILY_AYAT; }
+        try { return JSON.parse(getAppValue('ip_daily_ayat') || 'null') || DEFAULT_DAILY_AYAT; } catch { return DEFAULT_DAILY_AYAT; }
       });
       const [ayatTopicPrompt, setAyatTopicPrompt] = useState('');
       const [editingAyat, setEditingAyat] = useState(false);
 
       const [dailyHadith, setDailyHadith] = useState(() => {
-        try { return JSON.parse(localStorage.getItem('ip_daily_hadith') || 'null') || DEFAULT_DAILY_HADITH; } catch { return DEFAULT_DAILY_HADITH; }
+        try { return JSON.parse(getAppValue('ip_daily_hadith') || 'null') || DEFAULT_DAILY_HADITH; } catch { return DEFAULT_DAILY_HADITH; }
       });
       const [hadithTopicPrompt, setHadithTopicPrompt] = useState('');
       const [editingHadith, setEditingHadith] = useState(false);
@@ -575,7 +593,7 @@ import { notifyAdminSession } from './persistence.js';
       const [calYear, setCalYear] = useState(bootNow.getFullYear());
       const [calMonth, setCalMonth] = useState(bootNow.getMonth());
       const [festivals, setFestivals] = useState(() => {
-        try { return JSON.parse(localStorage.getItem('ip_festivals') || 'null') || INITIAL_FESTIVALS; } catch { return INITIAL_FESTIVALS; }
+        try { return JSON.parse(getAppValue('ip_festivals') || 'null') || INITIAL_FESTIVALS; } catch { return INITIAL_FESTIVALS; }
       });
 
       // Tree Selected Item
@@ -594,7 +612,7 @@ import { notifyAdminSession } from './persistence.js';
           { key: 'book', label: { hi: 'किताब / वेब लिंक', ur: 'کتاب / ویب لنک', en: 'Book / Web Link' } }
         ];
         try {
-          const saved = JSON.parse(localStorage.getItem('ip_excel_cols_v2') || 'null');
+          const saved = JSON.parse(getAppValue('ip_excel_cols_v2') || 'null');
           return saved || defaultCols;
         } catch { return defaultCols; }
       });
@@ -625,7 +643,7 @@ import { notifyAdminSession } from './persistence.js';
           }
         ];
         try {
-          return JSON.parse(localStorage.getItem('ip_excel_rows_v2') || 'null') || defaultRows;
+          return JSON.parse(getAppValue('ip_excel_rows_v2') || 'null') || defaultRows;
         } catch { return defaultRows; }
       });
       const [excelFilter, setExcelFilter] = useState('');
@@ -642,7 +660,7 @@ import { notifyAdminSession } from './persistence.js';
           { key: 'book', label: { hi: 'किताब / संदर्भ लिंक', ur: 'کتاب / حوالہ لنک', en: 'Book / Reference Link' } }
         ];
         try {
-          return JSON.parse(localStorage.getItem('ip_imp_cols_v2') || 'null') || defaultCols;
+          return JSON.parse(getAppValue('ip_imp_cols_v2') || 'null') || defaultCols;
         } catch { return defaultCols; }
       });
 
@@ -670,21 +688,37 @@ import { notifyAdminSession } from './persistence.js';
           }
         ];
         try {
-          return JSON.parse(localStorage.getItem('ip_imp_rows_v2') || 'null') || defaultRows;
+          return JSON.parse(getAppValue('ip_imp_rows_v2') || 'null') || defaultRows;
         } catch { return defaultRows; }
       });
       const [impFilter, setImpFilter] = useState('');
       const [editingImpId, setEditingImpId] = useState(null);
+      const sheetRowsRef = useRef({
+        ip_excel_rows_v2: excelRows,
+        ip_imp_rows_v2: impRows
+      });
+      const translationTimersRef = useRef(new Map());
+      const translationVersionsRef = useRef(new Map());
+      const dirtyTranslationCellsRef = useRef(new Set());
+
+      useEffect(() => () => {
+        translationTimersRef.current.forEach(timer => clearTimeout(timer));
+      }, []);
+      useEffect(() => {
+        sheetRowsRef.current.ip_excel_rows_v2 = excelRows;
+        sheetRowsRef.current.ip_imp_rows_v2 = impRows;
+      }, [excelRows, impRows]);
 
       // Library State (Persistent + Working Add Book/Photo/PDF/Text Upload Form)
       const [libraryItems, setLibraryItems] = useState(() => {
         try {
-          return JSON.parse(localStorage.getItem('ip_library_items_v2') || 'null') || DEFAULT_LIBRARY_ITEMS;
+          return JSON.parse(getAppValue('ip_library_items_v2') || 'null') || DEFAULT_LIBRARY_ITEMS;
         } catch { return DEFAULT_LIBRARY_ITEMS; }
       });
       const [libSearch, setLibSearch] = useState('');
       const [showLibAddForm, setShowLibAddForm] = useState(false);
       const [editingLibId, setEditingLibId] = useState(null);
+      const [librarySaving, setLibrarySaving] = useState(false);
       const [libForm, setLibForm] = useState({
         titleHi: '', titleUr: '', titleEn: '',
         author: '',
@@ -696,36 +730,67 @@ import { notifyAdminSession } from './persistence.js';
       });
 
       // Word, Notepad, Compass, Contacts, Secret Meeting
-      const [wordDocs, setWordDocs] = useState([
+      const initialWordDocs = [
         { id: 1, title: 'जुमा के ख़ुत्बे के मुख्य बिंदु / Friday Khutbah Points', date: '16 Dec 2026', body: 'इस्लाम में अमानतदारी, वादा पूरा करने और पड़ोसियों के साथ हुस्ने-सुलूक पर बहुत ज़ोर दिया गया है।' }
-      ]);
+      ];
+      const [wordDocs, setWordDocs] = useState(() => {
+        try { return JSON.parse(getAppValue('ip_word_docs') || 'null') || initialWordDocs; } catch { return initialWordDocs; }
+      });
       const [newDocTitle, setNewDocTitle] = useState('');
       const [newDocBody, setNewDocBody] = useState('');
 
-      const [notes, setNotes] = useState([
+      const initialNotes = [
         { id: 1, author: 'हाफ़िज़ अब्दुर्रहमान', date: '16 Dec 2026', text: 'अल्लाह तआला हमें पाँचों वक्त की नमाज़ बा-जमाअत अदा करने की तौफ़ीक़ अता फ़रमाए। आमीन।', approved: true }
-      ]);
+      ];
+      const [notes, setNotes] = useState(initialNotes);
       const [noteAuthor, setNoteAuthor] = useState('');
       const [noteText, setNoteText] = useState('');
+      const [contactMessages, setContactMessages] = useState([]);
 
       const [tasbih, setTasbih] = useState(0);
-      const [compassHeading, setCompassHeading] = useState(0);
-      const [sensorMsg, setSensorMsg] = useState('मोबाइल पर बटन दबाते ही कंपास अपने आप North लॉक कर लेगा।');
+      const [compassHeading, setCompassHeading] = useState(null);
+      const [compassStatus, setCompassStatus] = useState('idle');
+      const compassSensorListenerRef = useRef(null);
+      const compassSensorTimeoutRef = useRef(null);
+      const compassRequestIdRef = useRef(0);
+
+      useEffect(() => () => {
+        const listener = compassSensorListenerRef.current;
+        if (listener) {
+          window.removeEventListener('deviceorientation', listener);
+          window.removeEventListener('deviceorientationabsolute', listener);
+        }
+        if (compassSensorTimeoutRef.current) clearTimeout(compassSensorTimeoutRef.current);
+      }, []);
 
       const [contacts] = useState([
         { id: 1, name: 'मौलाना क़ारी इरफ़ान क़ासमी', role: 'इमाम व ख़तीब, मरकज़ी मस्जिद', phone: '+91 98110-44556' },
         { id: 2, name: 'इस्लामिक तालीमी हेल्पडेस्क', role: 'दीनी किताबें व मसाइल मार्गदर्शन', phone: '+91 98765-11223' }
       ]);
 
-      const [secretMembers] = useState([
+      const initialSecretMembers = [
         { id: 1, name: 'हाजी मोहम्मद सलीम', phone: '919811000001' },
         { id: 2, name: 'मौलाना तारिक़ अनवर', phone: '919811000002' },
         { id: 3, name: 'डॉ. फ़ैज़ान अहमद', phone: '919811000003' }
-      ]);
-      const [mtgTitle, setMtgTitle] = useState('मासिक इस्लामी कमेटी मीटिंग');
-      const [mtgDate, setMtgDate] = useState('2026-12-20');
-      const [mtgTime, setMtgTime] = useState('08:30 PM');
-      const [mtgLoc, setMtgLoc] = useState('Central Masjid Hall / WhatsApp Group');
+      ];
+      const [secretMembers, setSecretMembers] = useState(() => {
+        try { return JSON.parse(getAppValue('ip_secret_members') || 'null') || initialSecretMembers; } catch { return initialSecretMembers; }
+      });
+      const initialMeetingDetails = {
+        title: 'मासिक इस्लामी कमेटी मीटिंग',
+        date: '2026-12-20',
+        time: '08:30 PM',
+        location: 'Central Masjid Hall / WhatsApp Group'
+      };
+      const [meetingDetails, setMeetingDetails] = useState(() => {
+        try { return { ...initialMeetingDetails, ...JSON.parse(getAppValue('ip_secret_meeting') || 'null') }; } catch { return initialMeetingDetails; }
+      });
+      const { title: mtgTitle, date: mtgDate, time: mtgTime, location: mtgLoc } = meetingDetails;
+      const setMeetingField = (field, value) => {
+        const next = { ...meetingDetails, [field]: value };
+        setMeetingDetails(next);
+        setAppValue('ip_secret_meeting', JSON.stringify(next));
+      };
 
       // Universal In-Page Media / File / Photo / PDF / Text Viewer Modal
       const [mediaModal, setMediaModal] = useState(null);
@@ -742,6 +807,22 @@ import { notifyAdminSession } from './persistence.js';
         setTimeout(() => setToast(null), 3600);
       };
 
+      const translateText = async (text, sourceLanguage = uiLang) => {
+        const languageNames = { hi: 'Hindi', ur: 'Urdu', en: 'English' };
+        if (!Object.hasOwn(languageNames, sourceLanguage)) {
+          throw new Error('Choose Hindi, Urdu, or English before translating.');
+        }
+        if (text.length > 6000) {
+          throw new Error('Text is too long to auto-translate. Keep it under 6,000 characters.');
+        }
+        const prompt = `Translate the following text from ${languageNames[sourceLanguage]} into Hindi, Urdu, and English. Preserve the meaning, names, Islamic terms, honorifics, URLs, numbers, and line breaks. Return the original wording unchanged for the ${languageNames[sourceLanguage]} field. Return only the requested translations, without commentary. Text: ${JSON.stringify(text)}`;
+        const { data } = await generateStructured('translation', prompt, aiProviderPreference);
+        if (['hi', 'ur', 'en'].some(language => typeof data[language] !== 'string' || !data[language].trim())) {
+          throw new Error('The translation service returned an empty translation.');
+        }
+        return { ...data, [sourceLanguage]: text };
+      };
+
       useEffect(() => {
         let mounted = true;
         apiRequest('/api/health')
@@ -756,7 +837,9 @@ import { notifyAdminSession } from './persistence.js';
           .then(({ authenticated }) => {
             if (!mounted) return;
             setIsAdmin(authenticated);
-            notifyAdminSession(authenticated);
+            notifyAdminSession(authenticated).catch((error) => {
+              console.error('Could not initialize MongoDB session state:', error);
+            });
           })
           .catch((error) => console.error('Could not check admin session:', error));
         return () => { mounted = false; };
@@ -768,13 +851,82 @@ import { notifyAdminSession } from './persistence.js';
         return () => window.removeEventListener('app:persistence-error', handlePersistenceError);
       }, []);
 
+      useEffect(() => {
+        const handleMongoState = (event) => {
+          const savedGps = event.detail.ip_saved_gps;
+          if (typeof savedGps === 'string') {
+            try {
+              setGpsLocation(JSON.parse(savedGps));
+            } catch (error) {
+              console.error('Could not read the saved GPS setting:', error);
+            }
+          }
+          const savedWordDocs = event.detail.ip_word_docs;
+          if (typeof savedWordDocs === 'string') {
+            try {
+              setWordDocs(JSON.parse(savedWordDocs));
+            } catch (error) {
+              console.error('Could not read saved articles:', error);
+            }
+          }
+          const savedMembers = event.detail.ip_secret_members;
+          if (typeof savedMembers === 'string') {
+            try {
+              setSecretMembers(JSON.parse(savedMembers));
+            } catch (error) {
+              console.error('Could not read saved members:', error);
+            }
+          }
+          const savedMeeting = event.detail.ip_secret_meeting;
+          if (typeof savedMeeting === 'string') {
+            try {
+              setMeetingDetails({ ...initialMeetingDetails, ...JSON.parse(savedMeeting) });
+            } catch (error) {
+              console.error('Could not read saved meeting details:', error);
+            }
+          }
+        };
+        window.addEventListener('app:mongodb-state-loaded', handleMongoState);
+        return () => window.removeEventListener('app:mongodb-state-loaded', handleMongoState);
+      }, []);
+
+      useEffect(() => {
+        let mounted = true;
+        apiRequest('/api/communitynotes')
+          .then(({ notes: savedNotes }) => {
+            if (mounted) setNotes(savedNotes.length ? savedNotes : initialNotes);
+          })
+          .catch((error) => {
+            if (mounted) notify(error.message, true);
+          });
+        return () => { mounted = false; };
+      }, [isAdmin]);
+
+      useEffect(() => {
+        if (!isAdmin) {
+          setContactMessages([]);
+          return undefined;
+        }
+        let mounted = true;
+        apiRequest('/api/contacts')
+          .then(({ contacts: savedContacts }) => {
+            if (mounted) setContactMessages(savedContacts);
+          })
+          .catch((error) => {
+            if (mounted) notify(error.message, true);
+          });
+        return () => { mounted = false; };
+      }, [isAdmin]);
+
+      useEffect(() => {
+        if (isAdmin && !getAppValue('ip_secret_members')) {
+          setAppValue('ip_secret_members', JSON.stringify(secretMembers));
+        }
+      }, [isAdmin]);
+
       const saveLibraryList = (nextList) => {
         setLibraryItems(nextList);
-        try {
-          localStorage.setItem('ip_library_items_v2', JSON.stringify(nextList));
-        } catch {
-          notify('Storage limit reached! Try uploading a smaller file (<3 MB).', true);
-        }
+        setAppValue('ip_library_items_v2', JSON.stringify(nextList));
       };
 
       // Capture Browser PWA Install Prompt
@@ -800,7 +952,6 @@ import { notifyAdminSession } from './persistence.js';
 
       // Sync language direction & HTML attributes
       useEffect(() => {
-        localStorage.setItem('ip_ui_lang', uiLang);
         document.documentElement.lang = uiLang;
         document.documentElement.dir = uiLang === 'ur' ? 'rtl' : 'ltr';
       }, [uiLang]);
@@ -855,7 +1006,7 @@ import { notifyAdminSession } from './persistence.js';
           setGpsLocation(payload);
           setCityKey('gps');
           setGpsStatus(`📍 ${label} (${lat.toFixed(4)}, ${lng.toFixed(4)} • UTC${tzHours >= 0 ? '+' + tzHours : tzHours})`);
-          localStorage.setItem('ip_saved_gps', JSON.stringify(payload));
+          setAppValue('ip_saved_gps', JSON.stringify(payload));
           setGpsLoading(false);
           if (!silent) notify(`GPS Updated: ${label}`);
         };
@@ -980,7 +1131,8 @@ import { notifyAdminSession } from './persistence.js';
             trans: { hi: res.transHi, ur: res.transUr, en: res.transEn }
           };
           setDailyAyat(updated);
-          localStorage.setItem('ip_daily_ayat', JSON.stringify(updated));
+          setAppValue('ip_daily_ayat', JSON.stringify(updated));
+          await flushAppState();
           notify(`✨ ${provider === 'groq' ? 'Groq AI' : 'Gemini AI'} generated Today's Quranic Ayat!`);
           return true;
         } catch (error) {
@@ -1003,7 +1155,8 @@ import { notifyAdminSession } from './persistence.js';
             trans: { hi: res.transHi, ur: res.transUr, en: res.transEn }
           };
           setDailyHadith(updated);
-          localStorage.setItem('ip_daily_hadith', JSON.stringify(updated));
+          setAppValue('ip_daily_hadith', JSON.stringify(updated));
+          await flushAppState();
           notify(`✨ ${provider === 'groq' ? 'Groq AI' : 'Gemini AI'} generated Today's Hadith!`);
           return true;
         } catch (error) {
@@ -1030,8 +1183,9 @@ import { notifyAdminSession } from './persistence.js';
           const updated = [newTopicObj, ...topicsPool];
           setTopicsPool(updated);
           setActiveTopicIdx(0);
-          localStorage.setItem('ip_topics_pool', JSON.stringify(updated));
-          localStorage.setItem('ip_active_topic_idx', '0');
+          setAppValue('ip_topics_pool', JSON.stringify(updated));
+          setAppValue('ip_active_topic_idx', '0');
+          await flushAppState();
           notify(`✨ ${provider === 'groq' ? 'Groq AI' : 'Gemini AI'} generated & published Today's Topic!`);
           return true;
         } catch (error) {
@@ -1045,12 +1199,12 @@ import { notifyAdminSession } from './persistence.js';
       useEffect(() => {
         if (contentMode !== 'auto' || !isAdmin || !aiConfigured) return;
         const todayStr = nowTime.toDateString();
-        const lastRun = localStorage.getItem('ip_ai_last_date');
+        const lastRun = getAppValue('ip_ai_last_date');
         if (lastRun !== todayStr) {
           Promise.all([generateAyatWithAI(), generateHadithWithAI()])
             .then((results) => {
               if (results.every(Boolean)) {
-                localStorage.setItem('ip_ai_last_date', todayStr);
+                setAppValue('ip_ai_last_date', todayStr);
               }
             });
         }
@@ -1066,7 +1220,7 @@ import { notifyAdminSession } from './persistence.js';
         });
       };
 
-      const saveManualTopicFromStudio = () => {
+      const saveManualTopicFromStudio = async () => {
         const titleFallback = studioForm.titleHi || studioForm.titleUr || studioForm.titleEn;
         const detailFallback = studioForm.detailHi || studioForm.detailUr || studioForm.detailEn;
         if (!titleFallback.trim() || !detailFallback.trim()) return notify('Please enter at least one Title and Detail.', true);
@@ -1095,9 +1249,90 @@ import { notifyAdminSession } from './persistence.js';
         const updated = [newObj, ...topicsPool];
         setTopicsPool(updated);
         setActiveTopicIdx(0);
-        localStorage.setItem('ip_topics_pool', JSON.stringify(updated));
-        localStorage.setItem('ip_active_topic_idx', '0');
-        notify('✅ Today\'s Topic saved and published!');
+        setAppValue('ip_topics_pool', JSON.stringify(updated));
+        setAppValue('ip_active_topic_idx', '0');
+        try {
+          await flushAppState();
+          notify('✅ Today\'s Topic saved and published!');
+        } catch {
+          // Persistence errors are shown by the shared persistence handler.
+        }
+      };
+
+      const publishArticle = async () => {
+        if (!newDocTitle.trim()) return;
+        setAiLoadingField('article');
+        try {
+          const title = await translateText(newDocTitle.trim(), uiLang);
+          const body = newDocBody.trim()
+            ? await translateText(newDocBody.trim(), uiLang)
+            : { hi: '', ur: '', en: '' };
+          const next = [
+            { id: Date.now(), title, date: topDates.english, body },
+            ...wordDocs
+          ];
+          setAppValue('ip_word_docs', JSON.stringify(next));
+          await flushAppState();
+          setWordDocs(next);
+          setNewDocTitle('');
+          setNewDocBody('');
+          notify('Article translated and published in Hindi, Urdu, and English.');
+        } catch (error) {
+          notify(error.message, true);
+        } finally {
+          setAiLoadingField('');
+        }
+      };
+
+      const submitCommunityNote = async (event) => {
+        event.preventDefault();
+        if (!noteText.trim()) return;
+        try {
+          const { note } = await apiRequest('/api/communitynotes', {
+            method: 'POST',
+            body: JSON.stringify({ author: noteAuthor || 'Visitor', text: noteText })
+          });
+          setNotes((current) => [note, ...current.filter((item) => item.id !== note.id)]);
+          setNoteAuthor('');
+          setNoteText('');
+          notify(note.approved ? 'Note published and saved!' : 'Note saved for admin approval.');
+        } catch (error) {
+          notify(error.message, true);
+        }
+      };
+
+      const approveCommunityNote = async (id) => {
+        try {
+          await apiRequest(`/api/communitynotes/${encodeURIComponent(id)}/approve`, {
+            method: 'PUT'
+          });
+          setNotes((current) => current.map((note) =>
+            note.id === id ? { ...note, approved: true } : note
+          ));
+          notify('Note approved and saved!');
+        } catch (error) {
+          notify(error.message, true);
+        }
+      };
+
+      const submitContactMessage = async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const fields = new FormData(form);
+        try {
+          await apiRequest('/api/contacts', {
+            method: 'POST',
+            body: JSON.stringify({
+              name: fields.get('name'),
+              phone: fields.get('phone'),
+              message: fields.get('message')
+            })
+          });
+          form.reset();
+          notify('Message saved in MongoDB for admin review.');
+        } catch (error) {
+          notify(error.message, true);
+        }
       };
 
       // Admin Login Handler
@@ -1107,8 +1342,8 @@ import { notifyAdminSession } from './persistence.js';
             method: 'POST',
             body: JSON.stringify({ code: unlockInput.trim() })
           });
+          await notifyAdminSession(true);
           setIsAdmin(true);
-          notifyAdminSession(true);
           setShowUnlockModal(false);
           setUnlockInput('');
           loadCurrentTopicIntoStudio();
@@ -1181,65 +1416,137 @@ import { notifyAdminSession } from './persistence.js';
         }
       };
 
-      const handleLibrarySubmit = (e) => {
+      const handleLibrarySubmit = async (e) => {
         e.preventDefault();
         const fallbackTitle = libForm.titleHi || libForm.titleUr || libForm.titleEn || libForm.uploadedFile?.name;
         if (!fallbackTitle || !fallbackTitle.trim()) {
           return notify('कृपया किताब/फ़ाइल का नाम लिखें या फ़ाइल अपलोड करें।', true);
         }
-        const itemPayload = {
-          id: editingLibId || Date.now(),
-          title: {
-            hi: libForm.titleHi || fallbackTitle,
-            ur: libForm.titleUr || fallbackTitle,
-            en: libForm.titleEn || fallbackTitle
-          },
-          author: libForm.author || 'Islamic Portal Library',
-          category: {
-            hi: libForm.categoryHi || 'इस्लामी किताब',
-            ur: libForm.categoryUr || 'اسلامی کتاب',
-            en: libForm.categoryEn || 'Islamic Book'
-          },
-          desc: {
-            hi: libForm.descHi || libForm.descEn || 'इस्लामिक लाइब्रेरी सामग्री।',
-            ur: libForm.descUr || libForm.descEn || 'اسلامی لائبریری مواد۔',
-            en: libForm.descEn || libForm.descHi || 'Islamic library resource.'
-          },
-          linkUrl: libForm.linkUrl.trim(),
-          youtubeUrl: libForm.youtubeUrl.trim(),
-          uploadedFile: libForm.uploadedFile
-        };
+        const locales = ['hi', 'ur', 'en'];
+        const titleValues = { hi: libForm.titleHi.trim(), ur: libForm.titleUr.trim(), en: libForm.titleEn.trim() };
+        const descValues = { hi: libForm.descHi.trim(), ur: libForm.descUr.trim(), en: libForm.descEn.trim() };
+        const titleLanguage = titleValues[uiLang] ? uiLang : locales.find(language => titleValues[language]) || uiLang;
+        const descLanguage = descValues[uiLang] ? uiLang : locales.find(language => descValues[language]);
 
-        if (editingLibId) {
-          saveLibraryList(libraryItems.map(item => (item.id === editingLibId ? itemPayload : item)));
-          notify('✅ किताब / फ़ाइल अपडेट हो गई!');
-        } else {
-          saveLibraryList([itemPayload, ...libraryItems]);
-          notify('✅ नई किताब / फ़ाइल लाइब्रेरी में जुड़ गई!');
+        setLibrarySaving(true);
+        try {
+          const translatedTitle = await translateText(titleValues[titleLanguage] || fallbackTitle, titleLanguage);
+          const translatedDesc = descLanguage
+            ? await translateText(descValues[descLanguage], descLanguage)
+            : {
+                hi: 'इस्लामिक लाइब्रेरी सामग्री।',
+                ur: 'اسلامی لائبریری مواد۔',
+                en: 'Islamic library resource.'
+              };
+          const itemPayload = {
+            id: editingLibId || Date.now(),
+            title: translatedTitle,
+            author: libForm.author || 'Islamic Portal Library',
+            category: {
+              hi: libForm.categoryHi || 'इस्लामी किताब',
+              ur: libForm.categoryUr || 'اسلامی کتاب',
+              en: libForm.categoryEn || 'Islamic Book'
+            },
+            desc: translatedDesc,
+            linkUrl: libForm.linkUrl.trim(),
+            youtubeUrl: libForm.youtubeUrl.trim(),
+            uploadedFile: libForm.uploadedFile
+          };
+
+          if (editingLibId) {
+            saveLibraryList(libraryItems.map(item => (item.id === editingLibId ? itemPayload : item)));
+          } else {
+            saveLibraryList([itemPayload, ...libraryItems]);
+          }
+          await flushAppState();
+          notify(editingLibId ? '✅ किताब / फ़ाइल अपडेट हो गई!' : '✅ नई किताब / फ़ाइल लाइब्रेरी में जुड़ गई!');
+          resetLibForm();
+          setShowLibAddForm(false);
+        } catch (error) {
+          notify(error.message, true);
+        } finally {
+          setLibrarySaving(false);
         }
-        resetLibForm();
-        setShowLibAddForm(false);
       };
 
-      const startCompassSensor = () => {
-        const bind = () => {
-          window.addEventListener('deviceorientationabsolute', (e) => {
-            const h = typeof e.webkitCompassHeading === 'number' ? e.webkitCompassHeading : (e.alpha !== null ? 360 - e.alpha : null);
-            if (h !== null) { setCompassHeading(h); setSensorMsg(`Live North Locked (${Math.round(h)}°)`); }
-          }, true);
-        };
-        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-          DeviceOrientationEvent.requestPermission().then(s => { if (s === 'granted') bind(); else setSensorMsg('Permission denied.'); });
-        } else {
-          bind();
-          setSensorMsg('Compass sensor listener active (works automatically on mobile magnetometer).');
+      const stopCompassSensor = () => {
+        compassRequestIdRef.current += 1;
+        const listener = compassSensorListenerRef.current;
+        if (listener) {
+          window.removeEventListener('deviceorientation', listener);
+          window.removeEventListener('deviceorientationabsolute', listener);
+          compassSensorListenerRef.current = null;
+        }
+        if (compassSensorTimeoutRef.current) {
+          clearTimeout(compassSensorTimeoutRef.current);
+          compassSensorTimeoutRef.current = null;
+        }
+        setCompassHeading(null);
+        setCompassStatus('idle');
+      };
+
+      const startCompassSensor = async () => {
+        stopCompassSensor();
+        const requestId = ++compassRequestIdRef.current;
+        if (!window.isSecureContext) {
+          setCompassStatus('insecure');
+          return;
+        }
+        const OrientationEvent = window.DeviceOrientationEvent;
+        if (!OrientationEvent) {
+          setCompassStatus('unsupported');
+          return;
+        }
+
+        setCompassStatus('waiting');
+        try {
+          if (typeof OrientationEvent.requestPermission === 'function') {
+            const permission = await OrientationEvent.requestPermission();
+            if (requestId !== compassRequestIdRef.current) return;
+            if (permission !== 'granted') {
+              setCompassStatus('denied');
+              return;
+            }
+          }
+
+          const handleOrientation = (event) => {
+            const screenAngle = Number.isFinite(window.screen.orientation?.angle)
+              ? window.screen.orientation.angle
+              : Number.isFinite(window.orientation) ? window.orientation : 0;
+            const heading = getCompassHeading(event, screenAngle);
+            if (heading === null) return;
+            setCompassHeading(heading);
+            setCompassStatus('live');
+            if (compassSensorTimeoutRef.current) {
+              clearTimeout(compassSensorTimeoutRef.current);
+              compassSensorTimeoutRef.current = null;
+            }
+          };
+
+          if (requestId !== compassRequestIdRef.current) return;
+          compassSensorListenerRef.current = handleOrientation;
+          window.addEventListener('deviceorientationabsolute', handleOrientation, { passive: true });
+          window.addEventListener('deviceorientation', handleOrientation, { passive: true });
+          setCompassStatus('waiting');
+          compassSensorTimeoutRef.current = setTimeout(() => {
+            compassSensorTimeoutRef.current = null;
+            if (compassSensorListenerRef.current === handleOrientation) {
+              setCompassStatus('unsupported');
+            }
+          }, 7000);
+        } catch {
+          if (requestId === compassRequestIdRef.current) setCompassStatus('error');
         }
       };
 
       const dict = I18N[uiLang];
+      const compassDisplayHeading = compassHeading ?? 0;
+      const compassStatusMessage = compassStatus === 'live'
+        ? `${dict.compassLive} · ${Math.round(compassHeading)}°`
+        : dict[`compass${compassStatus[0].toUpperCase()}${compassStatus.slice(1)}`] || dict.compassError;
       const hint = (key) => dict.hints[key];
       const activeTopic = topicsPool[Math.min(activeTopicIdx, topicsPool.length - 1)] || topicsPool[0];
-      const deleteActiveTopic = () => {
+      const deleteActiveTopic = async () => {
         if (topicsPool.length <= 1) {
           notify('At least one topic must remain.', true);
           return;
@@ -1259,9 +1566,14 @@ import { notifyAdminSession } from './persistence.js';
           detailHi: nextTopic.detail.hi || '', detailUr: nextTopic.detail.ur || '', detailEn: nextTopic.detail.en || '',
           takeawayHi: nextTopic.takeaway?.hi || '', takeawayUr: nextTopic.takeaway?.ur || '', takeawayEn: nextTopic.takeaway?.en || ''
         });
-        localStorage.setItem('ip_topics_pool', JSON.stringify(updated));
-        localStorage.setItem('ip_active_topic_idx', String(nextIndex));
-        notify('Today\'s topic deleted.');
+        setAppValue('ip_topics_pool', JSON.stringify(updated));
+        setAppValue('ip_active_topic_idx', String(nextIndex));
+        try {
+          await flushAppState();
+          notify('Today\'s topic deleted.');
+        } catch {
+          // Persistence errors are shown by the shared persistence handler.
+        }
       };
 
       // ==================== RENDER HELPERS FOR SHEETS (WITH PHOTO / PDF / TEXT UPLOAD COLUMN) ====================
@@ -1270,22 +1582,92 @@ import { notifyAdminSession } from './persistence.js';
         const visibleRows = q ? rows.filter(r => cols.some(c => c.key !== 'attachment' && tVal(r[c.key]).toLowerCase().includes(q))) : rows;
 
         const persistRows = (next) => {
+          sheetRowsRef.current[storageKey] = next;
           setRows(next);
           try {
-            localStorage.setItem(storageKey, JSON.stringify(next));
+            setAppValue(storageKey, JSON.stringify(next));
           } catch {
             notify('Storage limit reached! Please use a smaller file (<3 MB).', true);
           }
         };
 
+        const scheduleCellTranslation = (rowId, key, text, delay = 1000) => {
+          const cellId = `${storageKey}:${rowId}:${key}`;
+          const previousTimer = translationTimersRef.current.get(cellId);
+          if (previousTimer) clearTimeout(previousTimer);
+
+          const version = (translationVersionsRef.current.get(cellId) || 0) + 1;
+          translationVersionsRef.current.set(cellId, version);
+          if (!text.trim() || !/[\p{L}]/u.test(text)) {
+            dirtyTranslationCellsRef.current.delete(cellId);
+            translationTimersRef.current.delete(cellId);
+            return;
+          }
+
+          dirtyTranslationCellsRef.current.add(cellId);
+          const timer = setTimeout(async () => {
+            translationTimersRef.current.delete(cellId);
+            dirtyTranslationCellsRef.current.delete(cellId);
+
+            try {
+              const translations = await translateText(text, uiLang);
+              if (translationVersionsRef.current.get(cellId) !== version) return;
+
+              const currentRows = sheetRowsRef.current[storageKey] || [];
+              const currentRow = currentRows.find(row => row.id === rowId);
+              const currentCell = currentRow?.[key];
+              const currentText = typeof currentCell === 'object' && currentCell !== null
+                ? currentCell[uiLang]
+                : currentCell;
+              if (!currentRow || currentText !== text) return;
+
+              const translatedRows = currentRows.map(row => {
+                if (row.id !== rowId) return row;
+                const currentValue = typeof row[key] === 'object' && row[key] !== null
+                  ? row[key]
+                  : { hi: row[key] || '', ur: row[key] || '', en: row[key] || '' };
+                return {
+                  ...row,
+                  [key]: {
+                    ...currentValue,
+                    hi: translations.hi,
+                    ur: translations.ur,
+                    en: translations.en,
+                    [uiLang]: text
+                  }
+                };
+              });
+              persistRows(translatedRows);
+            } catch (error) {
+              if (translationVersionsRef.current.get(cellId) === version) {
+                notify(error.message, true);
+              }
+            }
+          }, delay);
+          translationTimersRef.current.set(cellId, timer);
+        };
+
+        const translateCellOnBlur = (rowId, key) => {
+          const cellId = `${storageKey}:${rowId}:${key}`;
+          if (!dirtyTranslationCellsRef.current.has(cellId)) return;
+          const currentRow = (sheetRowsRef.current[storageKey] || []).find(row => row.id === rowId);
+          const cell = currentRow?.[key];
+          const text = typeof cell === 'object' && cell !== null ? cell[uiLang] || '' : cell || '';
+          scheduleCellTranslation(rowId, key, text, 0);
+        };
+
         const updateCell = (rowId, key, val) => {
-          const next = rows.map(r => {
+          const currentRows = sheetRowsRef.current[storageKey] || rows;
+          const next = currentRows.map(r => {
             if (r.id !== rowId) return r;
             if (key === 'video' || key === 'book' || key === 'attachment') return { ...r, [key]: val };
             const prevObj = typeof r[key] === 'object' && r[key] !== null ? r[key] : { hi: r[key] || '', ur: r[key] || '', en: r[key] || '' };
             return { ...r, [key]: { ...prevObj, [uiLang]: val } };
           });
           persistRows(next);
+          if (key !== 'video' && key !== 'book' && key !== 'attachment' && key !== 'sr' && typeof val === 'string') {
+            scheduleCellTranslation(rowId, key, val);
+          }
         };
 
         const handleRowFileUpload = async (rowId, file) => {
@@ -1386,13 +1768,13 @@ import { notifyAdminSession } from './persistence.js';
                             if (col.key === 'desc') {
                               return (
                                 <td key={col.key} className="p-2 border-r border-amber-200/50 min-w-[380px]">
-                                  <textarea rows="2" value={v} onChange={e => updateCell(r.id, col.key, e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-nightCard border border-amber-400 text-xs" />
+                                  <textarea rows="2" value={v} onChange={e => updateCell(r.id, col.key, e.target.value)} onBlur={() => translateCellOnBlur(r.id, col.key)} className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-nightCard border border-amber-400 text-xs" />
                                 </td>
                               );
                             }
                             return (
                               <td key={col.key} className="p-2 border-r border-amber-200/50">
-                                <input type="text" value={v} onChange={e => updateCell(r.id, col.key, e.target.value)} placeholder={col.key === 'video' ? 'https://youtube.com/...' : ''} className="w-full min-w-[130px] px-2 py-1.5 rounded-lg bg-white dark:bg-nightCard border border-amber-400 text-xs" />
+                                <input type="text" value={v} onChange={e => updateCell(r.id, col.key, e.target.value)} onBlur={() => translateCellOnBlur(r.id, col.key)} placeholder={col.key === 'video' ? 'https://youtube.com/...' : ''} className="w-full min-w-[130px] px-2 py-1.5 rounded-lg bg-white dark:bg-nightCard border border-amber-400 text-xs" />
                               </td>
                             );
                           }
@@ -1542,7 +1924,7 @@ import { notifyAdminSession } from './persistence.js';
                   {calMode === 'urdu' ? `${tVal(MONTHS_GUIDE[calMonth])} ${calYear} AH` : calMode === 'hindi' ? `${tVal(MONTHS_GUIDE[calMonth].hindiCal)} ${calYear}` : `${tVal(MONTHS_GUIDE[calMonth].en)} ${calYear}`} — Festivals & Special Days
                 </h3>
                 {isAdmin && (
-                  <button type="button" onClick={() => {
+                  <button type="button" onClick={async () => {
                     const newFest = {
                       id: Date.now(), type: calMode === 'urdu' ? 'islamic' : 'national',
                       hijriMonth: calMonth, engMonth: calMonth,
@@ -1552,8 +1934,13 @@ import { notifyAdminSession } from './persistence.js';
                     };
                     const next = [newFest, ...festivals];
                     setFestivals(next);
-                    localStorage.setItem('ip_festivals', JSON.stringify(next));
-                    notify('Festival added to this month!');
+                    setAppValue('ip_festivals', JSON.stringify(next));
+                    try {
+                      await flushAppState();
+                      notify('Festival added to this month!');
+                    } catch {
+                      // Persistence errors are shown by the shared persistence handler.
+                    }
                   }} className="px-3.5 py-1.5 rounded-xl bg-emeraldDeep text-white text-xs font-bold">+ Add Festival</button>
                 )}
               </div>
@@ -1676,8 +2063,8 @@ import { notifyAdminSession } from './persistence.js';
                 <span>🔓 {dict.adminActive} — Gemini AI, File Upload & Manual Studio Unlocked</span>
                 <div className="flex items-center gap-2">
                   <div className="inline-flex rounded-xl bg-emerald-950 text-white p-0.5 text-[11px]">
-                    <button type="button" onClick={() => { setContentMode('auto'); localStorage.setItem('ip_content_mode', 'auto'); notify('Mode: Gemini AI Auto'); }} className={`px-2.5 py-1 rounded-lg ${contentMode === 'auto' ? 'bg-amber-400 text-emerald-950 font-black' : ''}`}>🤖 Auto AI</button>
-                    <button type="button" onClick={() => { setContentMode('manual'); localStorage.setItem('ip_content_mode', 'manual'); notify('Mode: Manual Editable'); }} className={`px-2.5 py-1 rounded-lg ${contentMode === 'manual' ? 'bg-amber-400 text-emerald-950 font-black' : ''}`}>✍️ Manual</button>
+                    <button type="button" onClick={() => { setContentMode('auto'); setAppValue('ip_content_mode', 'auto'); notify('Mode: Gemini AI Auto'); }} className={`px-2.5 py-1 rounded-lg ${contentMode === 'auto' ? 'bg-amber-400 text-emerald-950 font-black' : ''}`}>🤖 Auto AI</button>
+                    <button type="button" onClick={() => { setContentMode('manual'); setAppValue('ip_content_mode', 'manual'); notify('Mode: Manual Editable'); }} className={`px-2.5 py-1 rounded-lg ${contentMode === 'manual' ? 'bg-amber-400 text-emerald-950 font-black' : ''}`}>✍️ Manual</button>
                   </div>
                   <button type="button" onClick={handleAdminLogout} className="bg-red-700 hover:bg-red-800 text-white px-3.5 py-1 rounded-xl text-xs shadow">
                     🔒 Lock
@@ -1696,7 +2083,7 @@ import { notifyAdminSession } from './persistence.js';
                   <span>🌙 {topDates.hijri}</span>
                   <span className="inline-flex items-center gap-0.5 border-l border-emerald-700 pl-1.5 text-[10px]">
                     {[-1, 0, 1].map(off => (
-                      <button key={off} type="button" onClick={() => { setHijriOffset(off); localStorage.setItem('ip_hijri_offset', String(off)); }} className={`px-1 rounded font-bold ${hijriOffset === off ? 'bg-amber-400 text-emerald-950' : 'bg-emerald-900 hover:bg-amber-400 hover:text-emerald-950'}`}>
+                      <button key={off} type="button" onClick={() => { setHijriOffset(off); setAppValue('ip_hijri_offset', String(off)); }} className={`px-1 rounded font-bold ${hijriOffset === off ? 'bg-amber-400 text-emerald-950' : 'bg-emerald-900 hover:bg-amber-400 hover:text-emerald-950'}`}>
                         {off > 0 ? `+${off}` : off}
                       </button>
                     ))}
@@ -1712,7 +2099,7 @@ import { notifyAdminSession } from './persistence.js';
                 </button>
                 <div className="flex items-center bg-emerald-950 border border-amber-500/50 rounded-full p-0.5 text-[11px] font-bold">
                   {[{ id: 'hi', lbl: 'हिंदी' }, { id: 'ur', lbl: 'اردو' }, { id: 'en', lbl: 'English' }].map(l => (
-                    <button key={l.id} type="button" onClick={() => setUiLang(l.id)} className={`px-2.5 py-1 rounded-full transition ${uiLang === l.id ? 'bg-amber-400 text-emerald-950 font-extrabold' : 'text-emerald-100 hover:text-amber-300'}`}>
+                    <button key={l.id} type="button" onClick={() => { setUiLang(l.id); setAppValue('ip_ui_lang', l.id); }} className={`px-2.5 py-1 rounded-full transition ${uiLang === l.id ? 'bg-amber-400 text-emerald-950 font-extrabold' : 'text-emerald-100 hover:text-amber-300'}`}>
                       {l.lbl}
                     </button>
                   ))}
@@ -1861,7 +2248,7 @@ import { notifyAdminSession } from './persistence.js';
                           value={aiProviderPreference}
                           onChange={(event) => {
                             setAiProviderPreference(event.target.value);
-                            localStorage.setItem('ip_ai_provider', event.target.value);
+                            setAppValue('ip_ai_provider', event.target.value);
                           }}
                           className="px-2.5 py-1.5 rounded-lg bg-emerald-950 border border-emerald-700 text-xs font-bold text-white"
                         >
@@ -1870,8 +2257,8 @@ import { notifyAdminSession } from './persistence.js';
                           <option value="groq" disabled={!aiProviders.groq}>Groq</option>
                         </select>
                         <span className="text-xs font-bold">Content Mode:</span>
-                        <button type="button" onClick={() => { setContentMode('auto'); localStorage.setItem('ip_content_mode', 'auto'); notify('Auto AI Mode Enabled'); }} className={`px-3 py-1.5 rounded-xl text-xs font-extrabold ${contentMode === 'auto' ? 'bg-amber-400 text-emerald-950' : 'bg-emerald-950 text-white border border-emerald-700'}`}>🤖 Auto (AI fallback)</button>
-                        <button type="button" onClick={() => { setContentMode('manual'); localStorage.setItem('ip_content_mode', 'manual'); notify('Manual Editable Mode Enabled'); }} className={`px-3 py-1.5 rounded-xl text-xs font-extrabold ${contentMode === 'manual' ? 'bg-amber-400 text-emerald-950' : 'bg-emerald-950 text-white border border-emerald-700'}`}>✍️ Manual Editable</button>
+                        <button type="button" onClick={() => { setContentMode('auto'); setAppValue('ip_content_mode', 'auto'); notify('Auto AI Mode Enabled'); }} className={`px-3 py-1.5 rounded-xl text-xs font-extrabold ${contentMode === 'auto' ? 'bg-amber-400 text-emerald-950' : 'bg-emerald-950 text-white border border-emerald-700'}`}>🤖 Auto (AI fallback)</button>
+                        <button type="button" onClick={() => { setContentMode('manual'); setAppValue('ip_content_mode', 'manual'); notify('Manual Editable Mode Enabled'); }} className={`px-3 py-1.5 rounded-xl text-xs font-extrabold ${contentMode === 'manual' ? 'bg-amber-400 text-emerald-950' : 'bg-emerald-950 text-white border border-emerald-700'}`}>✍️ Manual Editable</button>
                       </div>
                     </div>
                     <div className="flex flex-col sm:flex-row gap-2">
@@ -1939,7 +2326,7 @@ import { notifyAdminSession } from './persistence.js';
                           {topicsPool.map((tp, idx) => (
                             <button key={idx} type="button" onClick={() => {
                               setActiveTopicIdx(idx);
-                              localStorage.setItem('ip_active_topic_idx', String(idx));
+                              setAppValue('ip_active_topic_idx', String(idx));
                               setStudioForm({
                                 catHi: tp.category.hi || '', catUr: tp.category.ur || '', catEn: tp.category.en || '',
                                 titleHi: tp.topic.hi || '', titleUr: tp.topic.ur || '', titleEn: tp.topic.en || '',
@@ -2037,7 +2424,7 @@ import { notifyAdminSession } from './persistence.js';
                         <textarea rows="2" value={dailyAyat.trans.hi} onChange={e => setDailyAyat({ ...dailyAyat, trans: { ...dailyAyat.trans, hi: e.target.value } })} placeholder={hint('translationHi')} className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-nightCard border border-amber-300" />
                         <textarea rows="2" dir="rtl" value={dailyAyat.trans.ur} onChange={e => setDailyAyat({ ...dailyAyat, trans: { ...dailyAyat.trans, ur: e.target.value } })} placeholder={hint('translationUr')} className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-nightCard border border-amber-300" />
                         <textarea rows="2" value={dailyAyat.trans.en} onChange={e => setDailyAyat({ ...dailyAyat, trans: { ...dailyAyat.trans, en: e.target.value } })} placeholder={hint('translationEn')} className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-nightCard border border-amber-300" />
-                        <button type="button" onClick={() => { localStorage.setItem('ip_daily_ayat', JSON.stringify(dailyAyat)); setEditingAyat(false); notify('Today\'s Ayat saved!'); }} className="w-full py-2 rounded-xl bg-emeraldDeep text-white font-extrabold">
+                        <button type="button" onClick={async () => { setAppValue('ip_daily_ayat', JSON.stringify(dailyAyat)); try { await flushAppState(); setEditingAyat(false); notify('Today\'s Ayat saved!'); } catch {} }} className="w-full py-2 rounded-xl bg-emeraldDeep text-white font-extrabold">
                           ✅ Save Ayat
                         </button>
                       </div>
@@ -2081,7 +2468,7 @@ import { notifyAdminSession } from './persistence.js';
                         <textarea rows="2" value={dailyHadith.trans.hi} onChange={e => setDailyHadith({ ...dailyHadith, trans: { ...dailyHadith.trans, hi: e.target.value } })} placeholder={hint('translationHi')} className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-nightCard border border-amber-300" />
                         <textarea rows="2" dir="rtl" value={dailyHadith.trans.ur} onChange={e => setDailyHadith({ ...dailyHadith, trans: { ...dailyHadith.trans, ur: e.target.value } })} placeholder={hint('translationUr')} className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-nightCard border border-amber-300" />
                         <textarea rows="2" value={dailyHadith.trans.en} onChange={e => setDailyHadith({ ...dailyHadith, trans: { ...dailyHadith.trans, en: e.target.value } })} placeholder={hint('translationEn')} className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-nightCard border border-amber-300" />
-                        <button type="button" onClick={() => { localStorage.setItem('ip_daily_hadith', JSON.stringify(dailyHadith)); setEditingHadith(false); notify('Today\'s Hadith saved!'); }} className="w-full py-2 rounded-xl bg-amber-600 text-white font-extrabold">
+                        <button type="button" onClick={async () => { setAppValue('ip_daily_hadith', JSON.stringify(dailyHadith)); try { await flushAppState(); setEditingHadith(false); notify('Today\'s Hadith saved!'); } catch {} }} className="w-full py-2 rounded-xl bg-amber-600 text-white font-extrabold">
                           ✅ Save Hadith
                         </button>
                       </div>
@@ -2284,12 +2671,12 @@ import { notifyAdminSession } from './persistence.js';
                         const nid = Date.now();
                         const num = String(excelRows.length + 1);
                         const next = [...excelRows, { id: nid, sr: { hi: num, ur: num, en: num }, month: { hi: 'नया महीना', ur: 'نیا مہینہ', en: 'New Month' }, date: { hi: 'तारीख', ur: 'تاریخ', en: 'Date' }, topic: { hi: 'नया टॉपिक', ur: 'نیا ٹاپک', en: 'New Topic' }, desc: { hi: 'यहाँ विस्तृत विवरण लिखें', ur: 'یہاں تفصیلی وضاحت لکھیں', en: 'Enter detailed description' }, attachment: null, video: '', book: '' }];
-                        setExcelRows(next); localStorage.setItem('ip_excel_rows_v2', JSON.stringify(next)); setEditingExcelId(nid);
+                        setExcelRows(next); setAppValue('ip_excel_rows_v2', JSON.stringify(next)); setEditingExcelId(nid);
                       }} className="px-3.5 py-2 rounded-xl bg-emeraldDeep text-white text-xs font-bold">+ Add Row</button>
                       <button type="button" onClick={() => {
                         const k = 'c_' + Date.now();
                         const nextC = [...excelCols, { key: k, label: { hi: 'अतिरिक्त कॉलम', ur: 'اضافی کالم', en: 'Extra Column' } }];
-                        setExcelCols(nextC); localStorage.setItem('ip_excel_cols_v2', JSON.stringify(nextC));
+                        setExcelCols(nextC); setAppValue('ip_excel_cols_v2', JSON.stringify(nextC));
                       }} className="px-3.5 py-2 rounded-xl bg-amber-400 text-emerald-950 text-xs font-extrabold">+ Add Column</button>
                     </div>
                   )}
@@ -2313,12 +2700,12 @@ import { notifyAdminSession } from './persistence.js';
                         const nid = Date.now();
                         const num = String(impRows.length + 1);
                         const next = [...impRows, { id: nid, sr: { hi: num, ur: num, en: num }, category: { hi: 'इस्लामी ज्ञान', ur: 'اسلامی علم', en: 'Islamic Knowledge' }, topic: { hi: 'नया महत्वपूर्ण विषय', ur: 'نیا اہم موضوع', en: 'New Important Topic' }, desc: { hi: 'यहाँ विस्तृत विवरण लिखें', ur: 'یہاں تفصیلی وضاحت لکھیں', en: 'Enter detailed explanation' }, attachment: null, video: '', book: '' }];
-                        setImpRows(next); localStorage.setItem('ip_imp_rows_v2', JSON.stringify(next)); setEditingImpId(nid);
+                        setImpRows(next); setAppValue('ip_imp_rows_v2', JSON.stringify(next)); setEditingImpId(nid);
                       }} className="px-3.5 py-2 rounded-xl bg-emeraldDeep text-white text-xs font-bold">+ Add Topic Row</button>
                       <button type="button" onClick={() => {
                         const k = 'c_' + Date.now();
                         const nextC = [...impCols, { key: k, label: { hi: 'अतिरिक्त कॉलम', ur: 'اضافی کالم', en: 'Extra Column' } }];
-                        setImpCols(nextC); localStorage.setItem('ip_imp_cols_v2', JSON.stringify(nextC));
+                        setImpCols(nextC); setAppValue('ip_imp_cols_v2', JSON.stringify(nextC));
                       }} className="px-3.5 py-2 rounded-xl bg-amber-400 text-emerald-950 text-xs font-extrabold">+ Add Column</button>
                     </div>
                   )}
@@ -2418,8 +2805,8 @@ import { notifyAdminSession } from './persistence.js';
 
                     <div className="flex justify-end gap-2">
                       <button type="button" onClick={() => { resetLibForm(); setShowLibAddForm(false); }} className="px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-xs font-bold">{dict.cancel}</button>
-                      <button type="submit" className="px-6 py-2.5 rounded-xl bg-emeraldDeep text-white text-xs sm:text-sm font-extrabold shadow">
-                        ✅ {editingLibId ? 'बदलाव सेव करें' : 'लाइब्रेरी में सेव व प्रकाशित करें'}
+                      <button type="submit" disabled={librarySaving} className="px-6 py-2.5 rounded-xl bg-emeraldDeep text-white text-xs sm:text-sm font-extrabold shadow disabled:opacity-60">
+                        {librarySaving ? '⏳ अनुवाद और सेव हो रहा है...' : `✅ ${editingLibId ? 'बदलाव सेव करें' : 'लाइब्रेरी में सेव व प्रकाशित करें'}`}
                       </button>
                     </div>
                   </form>
@@ -2542,15 +2929,17 @@ import { notifyAdminSession } from './persistence.js';
                         <div className="bg-parchment dark:bg-emerald-950/60 p-3.5 rounded-xl border border-amber-400 space-y-2">
                           <input type="text" value={newDocTitle} onChange={e => setNewDocTitle(e.target.value)} placeholder={hint('articleTitle')} className="w-full px-3 py-2 rounded-xl bg-white dark:bg-nightCard border border-amber-300 text-xs font-bold" />
                           <textarea rows="3" value={newDocBody} onChange={e => setNewDocBody(e.target.value)} placeholder={hint('articleBody')} className="w-full px-3 py-2 rounded-xl bg-white dark:bg-nightCard border border-amber-300 text-xs" />
-                          <button type="button" onClick={() => { if (!newDocTitle.trim()) return; setWordDocs([{ id: Date.now(), title: newDocTitle, date: topDates.english, body: newDocBody }, ...wordDocs]); setNewDocTitle(''); setNewDocBody(''); notify('Published!'); }} className="w-full py-2 rounded-xl bg-emeraldDeep text-white text-xs font-bold">Publish Article</button>
+                          <button type="button" disabled={aiLoadingField === 'article'} onClick={publishArticle} className="w-full py-2 rounded-xl bg-emeraldDeep text-white text-xs font-bold disabled:opacity-60">
+                            {aiLoadingField === 'article' ? '⏳ Translating and publishing...' : 'Publish Article'}
+                          </button>
                         </div>
                       )}
                       {wordDocs.map(d => (
                         <div key={d.id} className="p-3.5 rounded-xl bg-parchment dark:bg-emerald-950/60 border border-amber-300/60">
                           <div className="flex justify-between text-xs font-extrabold text-emerald-900 dark:text-amber-300">
-                            <span>{d.title}</span><span>{d.date}</span>
+                            <span>{tVal(d.title)}</span><span>{d.date}</span>
                           </div>
-                          <p className="text-xs sm:text-sm mt-1.5">{d.body}</p>
+                          <p className="text-xs sm:text-sm mt-1.5">{tVal(d.body)}</p>
                         </div>
                       ))}
                     </div>
@@ -2559,7 +2948,7 @@ import { notifyAdminSession } from './persistence.js';
                   <div className="bg-ivoryCard dark:bg-nightCard rounded-2xl border border-amber-400/50 shadow-lg overflow-hidden">
                     <div className="bg-amber-700 text-white px-5 py-3.5 font-bold text-base">✍️ पब्लिक नोटपैड (Public Notepad)</div>
                     <div className="p-4 space-y-3">
-                      <form onSubmit={e => { e.preventDefault(); if (!noteText.trim()) return; setNotes([{ id: Date.now(), author: noteAuthor || 'Visitor', date: topDates.english, text: noteText, approved: isAdmin }, ...notes]); setNoteAuthor(''); setNoteText(''); notify('Note submitted!'); }} className="bg-parchment dark:bg-emerald-950/60 p-3.5 rounded-xl border border-amber-300/60 space-y-2">
+                      <form onSubmit={submitCommunityNote} className="bg-parchment dark:bg-emerald-950/60 p-3.5 rounded-xl border border-amber-300/60 space-y-2">
                         <input type="text" required value={noteAuthor} onChange={e => setNoteAuthor(e.target.value)} placeholder={hint('noteName')} className="w-full px-3 py-2 rounded-lg bg-white dark:bg-nightCard border border-amber-200 text-xs" />
                         <textarea rows="2" required value={noteText} onChange={e => setNoteText(e.target.value)} placeholder={hint('noteMessage')} className="w-full px-3 py-2 rounded-lg bg-white dark:bg-nightCard border border-amber-200 text-xs" />
                         <button type="submit" className="w-full py-2 rounded-xl bg-amber-500 text-emerald-950 font-extrabold text-xs shadow">नोट भेजें</button>
@@ -2572,7 +2961,7 @@ import { notifyAdminSession } from './persistence.js';
                           </div>
                           <p className="text-xs sm:text-sm mt-1">{n.text}</p>
                           {isAdmin && !n.approved && (
-                            <button type="button" onClick={() => setNotes(notes.map(x => x.id === n.id ? { ...x, approved: true } : x))} className="mt-2 px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-bold">Approve</button>
+                            <button type="button" onClick={() => approveCommunityNote(n.id)} className="mt-2 px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-bold">Approve</button>
                           )}
                         </div>
                       ))}
@@ -2623,29 +3012,89 @@ import { notifyAdminSession } from './persistence.js';
             {/* ==================== TAB 9: QIBLA COMPASS & TASBIH ==================== */}
             {activeTab === 'qibla' && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div className="bg-ivoryCard dark:bg-nightCard rounded-2xl p-6 border border-amber-400/50 shadow-lg flex flex-col items-center text-center">
-                  <h3 className="text-xl font-extrabold">{dict.qiblaTitle}</h3>
-                  <p className="text-sm font-bold text-emerald-800 dark:text-emerald-300 mt-1">
-                    {tVal(activeLoc.name)} → {qiblaBearing}° {tVal(qiblaDir)}
-                  </p>
-                  <div className="relative w-64 h-64 my-6 rounded-full border-4 border-goldAntique bg-gradient-to-b from-parchment to-amber-50 dark:from-emerald-950 dark:to-nightBg shadow-2xl flex items-center justify-center">
-                    <div className="absolute -top-3 left-1/2 -translate-x-1/2 w-3 h-3 rotate-45 bg-red-600 z-20" />
-                    <div style={{ transform: `rotate(${-compassHeading}deg)` }} className="absolute inset-2 rounded-full border border-emerald-700/30 transition-transform duration-150">
-                      <span className="absolute top-1.5 left-1/2 -translate-x-1/2 font-extrabold text-red-600 text-sm">N</span>
-                      <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 font-bold text-slate-500 text-xs">S</span>
-                      <span className="absolute right-2 top-1/2 -translate-y-1/2 font-bold text-slate-500 text-xs">E</span>
-                      <span className="absolute left-2 top-1/2 -translate-y-1/2 font-bold text-slate-500 text-xs">W</span>
+                <div className="relative overflow-hidden rounded-[2rem] border border-emerald-500/30 bg-gradient-to-br from-emerald-950 via-emerald-900 to-slate-950 p-5 sm:p-7 text-white shadow-2xl">
+                  <div className="pointer-events-none absolute -right-20 -top-24 h-64 w-64 rounded-full bg-amber-400/10 blur-3xl" />
+                  <div className="relative z-10 flex flex-col items-center text-center">
+                    <span className="rounded-full border border-amber-300/30 bg-white/5 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.2em] text-amber-200">
+                      🧭 {dict.compassLocation}
+                    </span>
+                    <h3 className="mt-3 text-2xl font-black tracking-tight">{dict.qiblaTitle}</h3>
+                    <p className="mt-1 text-sm font-semibold text-emerald-100">{tVal(activeLoc.name)}</p>
+
+                    <div className="my-5 w-full max-w-[19rem] rounded-full bg-black/20 p-2 shadow-inner ring-1 ring-white/10">
+                      <svg
+                        viewBox="0 0 300 300"
+                        role="img"
+                        aria-label={`${dict.compassBearing}: ${qiblaBearing}°, ${tVal(qiblaDir)}`}
+                        className="block h-auto w-full drop-shadow-[0_12px_24px_rgba(0,0,0,0.35)]"
+                      >
+                        <defs>
+                          <radialGradient id="compass-face" cx="45%" cy="35%">
+                            <stop offset="0%" stopColor="#f8fafc" />
+                            <stop offset="100%" stopColor="#d1d5db" />
+                          </radialGradient>
+                          <linearGradient id="qibla-pointer" x1="0" x2="1" y1="0" y2="1">
+                            <stop offset="0%" stopColor="#fcd34d" />
+                            <stop offset="100%" stopColor="#f59e0b" />
+                          </linearGradient>
+                        </defs>
+                        <circle cx="150" cy="150" r="146" fill="#022c22" stroke="#d6a83b" strokeWidth="3" />
+                        <circle cx="150" cy="150" r="132" fill="url(#compass-face)" stroke="#a8a29e" strokeWidth="1.5" />
+                        <g transform={`rotate(${-compassDisplayHeading} 150 150)`}>
+                          <circle cx="150" cy="150" r="112" fill="none" stroke="#047857" strokeOpacity="0.18" strokeWidth="1" />
+                          {Array.from({ length: 48 }, (_, index) => {
+                            const major = index % 6 === 0;
+                            return (
+                              <line
+                                key={index}
+                                x1="150"
+                                y1="23"
+                                x2="150"
+                                y2={major ? '39' : '31'}
+                                transform={`rotate(${index * 7.5} 150 150)`}
+                                stroke={major ? '#064e3b' : '#64748b'}
+                                strokeOpacity={major ? '0.95' : '0.55'}
+                                strokeWidth={major ? '2.5' : '1.25'}
+                                strokeLinecap="round"
+                              />
+                            );
+                          })}
+                          <text x="150" y="67" textAnchor="middle" className="fill-red-700 text-[19px] font-black">N</text>
+                          <text x="233" y="156" textAnchor="middle" className="fill-emerald-950 text-[15px] font-extrabold">E</text>
+                          <text x="150" y="249" textAnchor="middle" className="fill-emerald-950 text-[15px] font-extrabold">S</text>
+                          <text x="67" y="156" textAnchor="middle" className="fill-emerald-950 text-[15px] font-extrabold">W</text>
+                        </g>
+                        <path d="M150 5 139 25 150 20 161 25Z" fill="#ef4444" stroke="#fee2e2" strokeWidth="1" />
+                        <g transform={`rotate(${qiblaBearing - compassDisplayHeading} 150 150)`}>
+                          <path d="M150 75 169 143 150 130 131 143Z" fill="url(#qibla-pointer)" stroke="#92400e" strokeWidth="2" strokeLinejoin="round" />
+                          <text x="150" y="104" textAnchor="middle" fontSize="18">🕋</text>
+                        </g>
+                        <circle cx="150" cy="150" r="15" fill="#064e3b" stroke="#fbbf24" strokeWidth="3" />
+                        <circle cx="150" cy="150" r="4" fill="#fff7ed" />
+                      </svg>
                     </div>
-                    <div style={{ transform: `rotate(${qiblaBearing - compassHeading}deg)` }} className="w-full h-full flex items-center justify-center transition-transform duration-150">
-                      <div className="w-1.5 h-24 bg-gradient-to-t from-emerald-800 to-amber-500 rounded-full -mt-14 relative shadow">
-                        <div className="w-9 h-9 rounded-full bg-emeraldDeep text-amber-300 border-2 border-amber-400 flex items-center justify-center text-xs font-bold absolute -top-5 -left-3.5 shadow-lg">🕋</div>
+
+                    <div className="grid w-full max-w-sm grid-cols-2 gap-2">
+                      <div className="rounded-xl border border-amber-300/20 bg-white/5 px-3 py-2">
+                        <span className="block text-[9px] font-bold uppercase tracking-wider text-emerald-200">{dict.compassBearing}</span>
+                        <strong className="mt-0.5 block text-lg font-black text-amber-300">{qiblaBearing}°</strong>
+                      </div>
+                      <div className="rounded-xl border border-amber-300/20 bg-white/5 px-3 py-2">
+                        <span className="block text-[9px] font-bold uppercase tracking-wider text-emerald-200">{dict.compassHeading}</span>
+                        <strong className="mt-0.5 block text-lg font-black text-amber-300">{compassHeading === null ? '—' : `${Math.round(compassHeading)}°`}</strong>
                       </div>
                     </div>
+                    <p aria-live="polite" className="mt-3 min-h-5 text-xs font-semibold text-emerald-100">{compassStatusMessage}</p>
+                    <button
+                      type="button"
+                      onClick={compassStatus === 'waiting' || compassStatus === 'live' ? stopCompassSensor : startCompassSensor}
+                      className="mt-2 w-full max-w-sm rounded-xl border border-amber-300/60 bg-gradient-to-r from-amber-400 to-yellow-300 px-5 py-3 text-sm font-extrabold text-emerald-950 shadow-lg shadow-black/20 transition hover:brightness-105 active:scale-[0.99]"
+                    >
+                      {compassStatus === 'waiting' || compassStatus === 'live' ? `⏹ ${dict.compassStop}` : `🧭 ${dict.compassEnable}`}
+                    </button>
+                    <p className="mt-3 text-[10px] text-emerald-200/75">{tVal(qiblaDir)} · {dict.compassBearing}: {qiblaBearing}°</p>
+                    <p className="mt-2 max-w-sm text-[10px] leading-relaxed text-emerald-100/70">{dict.compassCalibration}</p>
                   </div>
-                  <button type="button" onClick={startCompassSensor} className="w-full max-w-sm py-3 rounded-xl bg-emeraldDeep text-white text-xs sm:text-sm font-bold shadow">
-                    🧭 लाइव मैग्नेटोमीटर सेंसर चालू करें
-                  </button>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-2">{sensorMsg}</p>
                 </div>
 
                 <div className="bg-ivoryCard dark:bg-nightCard rounded-2xl p-6 border border-amber-400/50 shadow-lg flex flex-col items-center justify-between text-center">
@@ -2676,10 +3125,10 @@ import { notifyAdminSession } from './persistence.js';
                 </div>
                 <div className="bg-ivoryCard dark:bg-nightCard p-5 rounded-2xl border border-amber-400/50 shadow-md">
                   <h3 className="text-lg font-extrabold mb-3">संदेश भेजें</h3>
-                  <form onSubmit={e => { e.preventDefault(); e.target.reset(); notify('Message sent!'); }} className="space-y-3">
-                    <input type="text" required placeholder={hint('contactName')} className="w-full px-3.5 py-2.5 rounded-xl bg-parchment dark:bg-emerald-950/70 border border-amber-300/60 text-sm" />
-                    <input type="tel" required placeholder={hint('contactPhone')} className="w-full px-3.5 py-2.5 rounded-xl bg-parchment dark:bg-emerald-950/70 border border-amber-300/60 text-sm" />
-                    <textarea rows="3" required placeholder={hint('contactMessage')} className="w-full px-3.5 py-2.5 rounded-xl bg-parchment dark:bg-emerald-950/70 border border-amber-300/60 text-sm" />
+                  <form onSubmit={submitContactMessage} className="space-y-3">
+                    <input type="text" name="name" required placeholder={hint('contactName')} className="w-full px-3.5 py-2.5 rounded-xl bg-parchment dark:bg-emerald-950/70 border border-amber-300/60 text-sm" />
+                    <input type="tel" name="phone" required placeholder={hint('contactPhone')} className="w-full px-3.5 py-2.5 rounded-xl bg-parchment dark:bg-emerald-950/70 border border-amber-300/60 text-sm" />
+                    <textarea rows="3" name="message" required placeholder={hint('contactMessage')} className="w-full px-3.5 py-2.5 rounded-xl bg-parchment dark:bg-emerald-950/70 border border-amber-300/60 text-sm" />
                     <button type="submit" className="w-full py-2.5 rounded-xl bg-emeraldDeep text-white font-bold text-sm shadow">संदेश भेजें</button>
                   </form>
                 </div>
@@ -2693,14 +3142,30 @@ import { notifyAdminSession } from './persistence.js';
                   <span className="bg-amber-400 text-emerald-950 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">100% Confidential (Admin Only)</span>
                   <h2 className="text-xl sm:text-2xl font-extrabold mt-1">💬 मासिक मीटिंग व दोनों तरह के WhatsApp रिमाइंडर</h2>
                 </div>
+                <section className="bg-ivoryCard dark:bg-nightCard p-5 rounded-2xl border border-amber-400/60 shadow-lg space-y-3">
+                  <h3 className="font-extrabold">Contact messages ({contactMessages.length})</h3>
+                  {contactMessages.length === 0 ? (
+                    <p className="text-sm text-slate-500">No contact messages yet.</p>
+                  ) : contactMessages.map((message) => (
+                    <article key={message.id} className="rounded-xl border border-amber-200 p-3">
+                      <div className="flex flex-wrap justify-between gap-2 text-sm font-bold">
+                        <span>{message.name} · {message.phone}</span>
+                        <time className="text-xs text-slate-500">
+                          {new Date(message.createdAt).toLocaleString()}
+                        </time>
+                      </div>
+                      <p className="mt-2 whitespace-pre-wrap text-sm">{message.message}</p>
+                    </article>
+                  ))}
+                </section>
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                   <div className="bg-ivoryCard dark:bg-nightCard p-5 rounded-2xl border border-amber-400/60 shadow-lg space-y-3">
-                    <input type="text" value={mtgTitle} onChange={e => setMtgTitle(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-parchment dark:bg-emerald-950 border border-amber-300 text-xs font-bold" />
+                    <input type="text" value={mtgTitle} onChange={e => setMeetingField('title', e.target.value)} className="w-full px-3 py-2 rounded-xl bg-parchment dark:bg-emerald-950 border border-amber-300 text-xs font-bold" />
                     <div className="grid grid-cols-2 gap-2">
-                      <input type="date" value={mtgDate} onChange={e => setMtgDate(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-parchment dark:bg-emerald-950 border border-amber-300 text-xs" />
-                      <input type="text" value={mtgTime} onChange={e => setMtgTime(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-parchment dark:bg-emerald-950 border border-amber-300 text-xs" />
+                      <input type="date" value={mtgDate} onChange={e => setMeetingField('date', e.target.value)} className="w-full px-3 py-2 rounded-xl bg-parchment dark:bg-emerald-950 border border-amber-300 text-xs" />
+                      <input type="text" value={mtgTime} onChange={e => setMeetingField('time', e.target.value)} className="w-full px-3 py-2 rounded-xl bg-parchment dark:bg-emerald-950 border border-amber-300 text-xs" />
                     </div>
-                    <input type="text" value={mtgLoc} onChange={e => setMtgLoc(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-parchment dark:bg-emerald-950 border border-amber-300 text-xs" />
+                    <input type="text" value={mtgLoc} onChange={e => setMeetingField('location', e.target.value)} className="w-full px-3 py-2 rounded-xl bg-parchment dark:bg-emerald-950 border border-amber-300 text-xs" />
                     <button type="button" onClick={() => {
                       const txt = `🕌 *Meeting Reminder*\nTopic: *${mtgTitle}*\nDate: *${mtgDate}*\nTime: *${mtgTime}*\nLocation: *${mtgLoc}*`;
                       const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);

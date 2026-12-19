@@ -8,7 +8,7 @@
     "dev:client": "vite --host 0.0.0.0",
     "dev:server": "nodemon server/index.js",
     "build": "vite build",
-    "test": "node --test server/middleware/adminAuth.test.js server/routes/api.test.js server/devServer.test.js server/app.test.js vite.config.test.js",
+    "test": "node --test server/middleware/adminAuth.test.js server/routes/api.test.js server/stateStore.test.js server/devServer.test.js server/app.test.js src/qibla.test.js vite.config.test.js",
     "start": "node server/index.js",
     "preview": "vite preview"
   },

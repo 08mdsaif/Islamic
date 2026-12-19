@@ -86,6 +86,31 @@ test('Gemini requests use the current model and keep the API key server-side', a
   assert.equal(requestHistory[0].options.headers['x-goog-api-key'], process.env.GEMINI_API_KEY);
 });
 
+test('translation generation returns Hindi, Urdu, and English values', async () => {
+  const data = { hi: 'ईमानदारी', ur: 'ایمانداری', en: 'Honesty' };
+  requestHistory.length = 0;
+  fakeResponse = () => jsonResponse({
+    candidates: [{ content: { parts: [{ text: JSON.stringify(data) }] } }]
+  });
+
+  const response = await originalFetch(`${baseUrl}/api/ai/generate`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: adminCookie
+    },
+    body: JSON.stringify({
+      kind: 'translation',
+      prompt: 'Translate "Honesty" into Hindi, Urdu, and English.'
+    })
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).data, data);
+  const schema = JSON.parse(requestHistory[0].options.body).generationConfig.responseSchema;
+  assert.deepEqual(schema.required, ['hi', 'ur', 'en']);
+});
+
 test('selecting Groq uses Groq directly without trying Gemini', async () => {
   const data = {
     refHi: 'हवालہ',
@@ -279,4 +304,26 @@ test('Groq is used directly when no Gemini key is configured', async () => {
   } finally {
     process.env.GEMINI_API_KEY = geminiKey;
   }
+});
+
+test('community notes are not reported as saved when MongoDB is unavailable', async () => {
+  const response = await originalFetch(`${baseUrl}/api/communitynotes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ author: 'Visitor', text: 'A community note' })
+  });
+
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error, /MongoDB is not connected/);
+});
+
+test('contact messages are not reported as saved when MongoDB is unavailable', async () => {
+  const response = await originalFetch(`${baseUrl}/api/contacts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Visitor', phone: '1234567890', message: 'A message' })
+  });
+
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error, /MongoDB is not connected/);
 });

@@ -1,7 +1,6 @@
 import { apiRequest } from './api.js';
 
-const legacyApiKey = 'ip_gemini_key';
-const sharedStateKeys = new Set([
+const stateKeys = [
   'ip_topics_pool',
   'ip_active_topic_idx',
   'ip_daily_ayat',
@@ -12,26 +11,32 @@ const sharedStateKeys = new Set([
   'ip_excel_rows_v2',
   'ip_imp_cols_v2',
   'ip_imp_rows_v2',
-  'ip_library_items_v2'
+  'ip_library_items_v2',
+  'ip_ui_lang',
+  'ip_saved_gps',
+  'ip_hijri_offset',
+  'ip_ai_provider',
+  'ip_content_mode',
+  'ip_word_docs',
+  'ip_secret_meeting',
+  'ip_secret_members'
+];
+const stateKeySet = new Set(stateKeys);
+const publicWritableKeys = new Set([
+  'ip_ui_lang',
+  'ip_hijri_offset',
+  'ip_ai_provider',
+  'ip_content_mode'
 ]);
-const originalSetItem = window.localStorage.setItem.bind(window.localStorage);
+const memoryState = new Map();
+const legacyBrowserState = new Map();
+const migrationKeys = new Set();
+const dirtyKeys = new Set();
 
 let adminSession = false;
 let mongoPersistence = false;
 let saveTimer;
-let saveInProgress = false;
-let dirty = false;
-
-function getLocalState() {
-  const state = {};
-  for (let index = 0; index < localStorage.length; index += 1) {
-    const key = localStorage.key(index);
-    if (sharedStateKeys.has(key) && key !== legacyApiKey) {
-      state[key] = localStorage.getItem(key);
-    }
-  }
-  return state;
-}
+let saveInProgress;
 
 function reportPersistenceError(error) {
   console.error('Could not save app state to MongoDB:', error);
@@ -40,79 +45,145 @@ function reportPersistenceError(error) {
   }));
 }
 
-async function saveState() {
-  if (!adminSession || saveInProgress || !dirty) return;
-  dirty = false;
-  saveInProgress = true;
-  let saveFailed = false;
+function readLegacyBrowserState() {
+  for (const key of stateKeys) {
+    const value = window.localStorage.getItem(key);
+    if (value !== null) legacyBrowserState.set(key, value);
+  }
+  window.localStorage.removeItem('ip_gemini_key');
+}
 
-  try {
-    await apiRequest('/api/state', {
-      method: 'PUT',
-      body: JSON.stringify({ data: getLocalState() })
-    });
-  } catch (error) {
-    dirty = true;
-    saveFailed = true;
-    reportPersistenceError(error);
-  } finally {
-    saveInProgress = false;
-    if (dirty && adminSession && !saveFailed) {
-      clearTimeout(saveTimer);
-      saveTimer = setTimeout(saveState, 1500);
+function clearLegacyBrowserState() {
+  for (const key of stateKeys) {
+    window.localStorage.removeItem(key);
+  }
+  legacyBrowserState.clear();
+}
+
+function mergeMongoState(data, migratedKeys = []) {
+  for (const [key, value] of Object.entries(data)) {
+    if (stateKeySet.has(key) && !dirtyKeys.has(key) && typeof value === 'string') {
+      memoryState.set(key, value);
+      migrationKeys.delete(key);
     }
   }
+  for (const key of migratedKeys) {
+    if (stateKeySet.has(key) && memoryState.has(key) && !dirtyKeys.has(key)) {
+      migrationKeys.add(key);
+    }
+  }
+  for (const [key, value] of legacyBrowserState) {
+    if (!memoryState.has(key) && !dirtyKeys.has(key)) {
+      memoryState.set(key, value);
+      migrationKeys.add(key);
+    }
+  }
+}
+
+async function getMongoState() {
+  const result = await apiRequest('/api/state');
+  if (result.persistence !== 'mongodb') {
+    throw new Error('MongoDB is unavailable. The app is paused so changes are not saved only in this browser.');
+  }
+  mongoPersistence = true;
+  return result;
 }
 
 function scheduleSave() {
-  dirty = true;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(saveState, 800);
+  saveTimer = setTimeout(() => {
+    flushAppState().catch(() => {});
+  }, 350);
 }
 
-function setAdminSession(enabled) {
-  adminSession = Boolean(enabled);
-  if (adminSession && mongoPersistence) {
-    scheduleSave();
-  } else {
-    clearTimeout(saveTimer);
+export function getAppValue(key) {
+  return memoryState.get(key) ?? null;
+}
+
+export function setAppValue(key, value) {
+  if (!stateKeySet.has(key)) {
+    throw new Error(`Unsupported app data key: ${key}`);
   }
+  memoryState.set(key, String(value));
+  migrationKeys.delete(key);
+  dirtyKeys.add(key);
+  scheduleSave();
 }
 
-export function notifyAdminSession(enabled) {
-  window.dispatchEvent(new CustomEvent('app:admin-auth-change', {
-    detail: Boolean(enabled)
-  }));
+export async function flushAppState() {
+  clearTimeout(saveTimer);
+  if (saveInProgress) {
+    await saveInProgress;
+    if (dirtyKeys.size) return flushAppState();
+    return;
+  }
+  if (!dirtyKeys.size) return;
+
+  const data = Object.fromEntries(
+    [...dirtyKeys].map((key) => [key, memoryState.get(key)])
+  );
+  for (const key of Object.keys(data)) dirtyKeys.delete(key);
+
+  try {
+    if (!mongoPersistence) {
+      throw new Error('MongoDB is unavailable. Changes have not been saved.');
+    }
+    if (!adminSession && Object.keys(data).some((key) => !publicWritableKeys.has(key))) {
+      throw new Error('Admin sign-in is required to save app data to MongoDB.');
+    }
+    saveInProgress = apiRequest('/api/state', {
+      method: 'PUT',
+      body: JSON.stringify({ data })
+    }).then((result) => {
+      if (result.persistence !== 'mongodb' || result.saved !== true) {
+        throw new Error('MongoDB did not confirm the save.');
+      }
+    });
+    await saveInProgress;
+    for (const key of Object.keys(data)) migrationKeys.delete(key);
+    if (!migrationKeys.size && !dirtyKeys.size) clearLegacyBrowserState();
+  } catch (error) {
+    for (const key of Object.keys(data)) dirtyKeys.add(key);
+    reportPersistenceError(error);
+    throw error;
+  } finally {
+    saveInProgress = undefined;
+  }
+
+  if (dirtyKeys.size) return flushAppState();
 }
 
 export async function initializePersistence() {
-  localStorage.removeItem(legacyApiKey);
+  readLegacyBrowserState();
+  const { data, migratedKeys = [] } = await getMongoState();
+  mergeMongoState(data, migratedKeys);
+}
 
-  try {
-    const { data, persistence } = await apiRequest('/api/state');
-    mongoPersistence = persistence === 'mongodb';
-    for (const [key, value] of Object.entries(data)) {
-      if (
-        sharedStateKeys.has(key) &&
-        key !== legacyApiKey &&
-        typeof value === 'string' &&
-        localStorage.getItem(key) === null
-      ) {
-        originalSetItem(key, value);
-      }
-    }
-  } catch (error) {
-    console.error('Could not load saved app state; using browser storage:', error);
+export async function notifyAdminSession(enabled) {
+  adminSession = Boolean(enabled);
+  window.dispatchEvent(new CustomEvent('app:admin-auth-change', {
+    detail: adminSession
+  }));
+
+  if (!adminSession) {
+    clearTimeout(saveTimer);
+    return;
   }
 
-  window.localStorage.setItem = (key, value) => {
-    originalSetItem(key, value);
-    if (sharedStateKeys.has(key) && key !== legacyApiKey && adminSession && mongoPersistence) {
-      scheduleSave();
+  try {
+    const { data, migratedKeys = [] } = await getMongoState();
+    mergeMongoState(data, migratedKeys);
+    for (const key of migrationKeys) dirtyKeys.add(key);
+    if (dirtyKeys.size) {
+      await flushAppState();
+    } else {
+      clearLegacyBrowserState();
     }
-  };
-
-  window.addEventListener('app:admin-auth-change', (event) => {
-    setAdminSession(event.detail);
-  });
+    window.dispatchEvent(new CustomEvent('app:mongodb-state-loaded', {
+      detail: Object.fromEntries(memoryState)
+    }));
+  } catch (error) {
+    reportPersistenceError(error);
+    throw error;
+  }
 }

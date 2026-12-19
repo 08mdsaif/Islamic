@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import AppState from '../models/AppState.js';
@@ -8,9 +9,22 @@ import {
   requireAdminSession,
   verifyAccessCode
 } from '../middleware/adminAuth.js';
+import {
+  canWriteAppState,
+  readAppState,
+  stateKeys,
+  writeAppState
+} from '../stateStore.js';
 
 const router = Router();
 const maxStateBytes = 4.5 * 1024 * 1024;
+const publicSubmissionLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many submissions. Try again later.' }
+});
 const geminiModels = [
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
@@ -18,19 +32,6 @@ const geminiModels = [
 ];
 const groqModel = 'openai/gpt-oss-20b';
 const aiSystemPrompt = 'You are an authentic, respectful Islamic scholar and educator. Provide accurate Quranic Arabic verses with diacritics (Tashkeel), authentic Sahih Hadith references, and clear translations in Hindi, Urdu, and English. Return strictly valid JSON matching the requested schema.';
-const sharedStateKeys = new Set([
-  'ip_topics_pool',
-  'ip_active_topic_idx',
-  'ip_daily_ayat',
-  'ip_daily_hadith',
-  'ip_ai_last_date',
-  'ip_festivals',
-  'ip_excel_cols_v2',
-  'ip_excel_rows_v2',
-  'ip_imp_cols_v2',
-  'ip_imp_rows_v2',
-  'ip_library_items_v2'
-]);
 const aiSchemas = {
   ayat: {
     type: 'OBJECT',
@@ -78,6 +79,15 @@ const aiSchemas = {
       'catHi', 'catUr', 'catEn', 'titleHi', 'titleUr', 'titleEn',
       'detailHi', 'detailUr', 'detailEn', 'takeawayHi', 'takeawayUr', 'takeawayEn'
     ]
+  },
+  translation: {
+    type: 'OBJECT',
+    properties: {
+      hi: { type: 'STRING' },
+      ur: { type: 'STRING' },
+      en: { type: 'STRING' }
+    },
+    required: ['hi', 'ur', 'en']
   }
 };
 
@@ -273,18 +283,20 @@ router.get('/state', async (_req, res, next) => {
   }
   try {
     const state = await AppState.findById('global').lean();
-    const data = Object.fromEntries(
-      Object.entries(state?.data || {}).filter(([key]) => sharedStateKeys.has(key))
+    const { data, migratedKeys } = await readAppState(
+      AppState.db,
+      state?.data || {},
+      hasAdminSession(_req)
     );
-    res.json({ persistence: 'mongodb', data });
+    res.json({ persistence: 'mongodb', data, migratedKeys });
   } catch (error) {
     next(error);
   }
 });
 
-router.put('/state', requireAdminSession, async (req, res, next) => {
+router.put('/state', async (req, res, next) => {
   if (AppState.db.readyState !== 1) {
-    return res.status(503).json({ error: 'MongoDB is not connected; changes remain in this browser.' });
+    return res.status(503).json({ error: 'MongoDB is not connected; changes were not saved.' });
   }
 
   const { data } = req.body || {};
@@ -293,22 +305,134 @@ router.put('/state', requireAdminSession, async (req, res, next) => {
   }
 
   const entries = Object.entries(data);
-  if (entries.length > sharedStateKeys.size || entries.some(([key, value]) =>
-    !sharedStateKeys.has(key) || typeof value !== 'string'
+  if (entries.length === 0) {
+    return res.status(400).json({ error: 'At least one state value is required.' });
+  }
+  if (entries.some(([key, value]) =>
+    !stateKeys.has(key) || typeof value !== 'string'
   )) {
     return res.status(400).json({ error: 'State contains unsupported values.' });
   }
+  if (!canWriteAppState(entries.map(([key]) => key), hasAdminSession(req))) {
+    return res.status(401).json({ error: 'Admin sign-in is required to save this app data.' });
+  }
   if (Buffer.byteLength(JSON.stringify(data), 'utf8') > maxStateBytes) {
-    return res.status(413).json({ error: 'App state exceeds the 4.5 MB storage limit.' });
+    return res.status(413).json({ error: 'MongoDB update exceeds the 4.5 MB limit.' });
   }
 
   try {
-    await AppState.findByIdAndUpdate(
-      'global',
-      { $set: { data } },
-      { upsert: true, runValidators: true, setDefaultsOnInsert: true }
-    );
+    await writeAppState(AppState.db, Object.fromEntries(entries));
     res.json({ persistence: 'mongodb', saved: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/communitynotes', async (req, res, next) => {
+  if (AppState.db.readyState !== 1) {
+    return res.status(503).json({ error: 'MongoDB is not connected.' });
+  }
+  try {
+    const filter = hasAdminSession(req) ? {} : { approved: true };
+    const notes = await AppState.db.collection('communitynotes')
+      .find(filter)
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .toArray();
+    res.json({
+      notes: notes.map(({ _id, ...note }) => ({ id: _id, ...note }))
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/communitynotes', publicSubmissionLimiter, async (req, res, next) => {
+  if (AppState.db.readyState !== 1) {
+    return res.status(503).json({ error: 'MongoDB is not connected; the note was not saved.' });
+  }
+
+  const author = typeof req.body?.author === 'string' ? req.body.author.trim() : '';
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+  if (!author || author.length > 120 || !text || text.length > 2000) {
+    return res.status(400).json({ error: 'A name (up to 120 characters) and note (up to 2,000 characters) are required.' });
+  }
+
+  try {
+    const note = {
+      _id: randomUUID(),
+      author,
+      date: new Date().toISOString().slice(0, 10),
+      text,
+      approved: hasAdminSession(req),
+      createdAt: new Date()
+    };
+    await AppState.db.collection('communitynotes').insertOne(note);
+    const { _id, ...savedNote } = note;
+    res.status(201).json({ note: { id: _id, ...savedNote } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.put('/communitynotes/:id/approve', requireAdminSession, async (req, res, next) => {
+  if (AppState.db.readyState !== 1) {
+    return res.status(503).json({ error: 'MongoDB is not connected; the note was not updated.' });
+  }
+  try {
+    const result = await AppState.db.collection('communitynotes').updateOne(
+      { _id: req.params.id },
+      { $set: { approved: true, updatedAt: new Date() } }
+    );
+    if (!result.matchedCount) {
+      return res.status(404).json({ error: 'The note was not found.' });
+    }
+    res.json({ saved: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/contacts', requireAdminSession, async (_req, res, next) => {
+  if (AppState.db.readyState !== 1) {
+    return res.status(503).json({ error: 'MongoDB is not connected.' });
+  }
+  try {
+    const contacts = await AppState.db.collection('contacts')
+      .find({})
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .toArray();
+    res.json({
+      contacts: contacts.map(({ _id, ...contact }) => ({ id: _id, ...contact }))
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/contacts', publicSubmissionLimiter, async (req, res, next) => {
+  if (AppState.db.readyState !== 1) {
+    return res.status(503).json({ error: 'MongoDB is not connected; the message was not saved.' });
+  }
+
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+  const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+  const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+  if (!name || name.length > 120 || !phone || phone.length > 40 || !message || message.length > 3000) {
+    return res.status(400).json({ error: 'Name, phone (up to 40 characters), and message (up to 3,000 characters) are required.' });
+  }
+
+  try {
+    const contact = {
+      _id: randomUUID(),
+      name,
+      phone,
+      message,
+      createdAt: new Date()
+    };
+    await AppState.db.collection('contacts').insertOne(contact);
+    res.status(201).json({ saved: true });
   } catch (error) {
     next(error);
   }
@@ -316,8 +440,9 @@ router.put('/state', requireAdminSession, async (req, res, next) => {
 
 router.post('/ai/generate', requireAdminSession, async (req, res, next) => {
   const { kind, prompt, provider = 'auto' } = req.body || {};
-  if (!Object.hasOwn(aiSchemas, kind) || typeof prompt !== 'string' || !prompt.trim() || prompt.length > 4000) {
-    return res.status(400).json({ error: 'A supported generation kind and prompt (up to 4,000 characters) are required.' });
+  const maxPromptLength = kind === 'translation' ? 7000 : 4000;
+  if (!Object.hasOwn(aiSchemas, kind) || typeof prompt !== 'string' || !prompt.trim() || prompt.length > maxPromptLength) {
+    return res.status(400).json({ error: `A supported generation kind and prompt (up to ${maxPromptLength.toLocaleString()} characters) are required.` });
   }
   if (!['auto', 'gemini', 'groq'].includes(provider)) {
     return res.status(400).json({ error: 'Provider must be auto, gemini, or groq.' });

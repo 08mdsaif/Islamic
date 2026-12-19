@@ -13,7 +13,7 @@ async function start() {
     await connectToDatabase();
     console.log('Connected to MongoDB.');
   } else {
-    console.warn('MONGODB_URI is not set; app data will be stored in browser localStorage only.');
+    console.warn('MONGODB_URI is not set; app data writes will be unavailable.');
   }
 
   app.listen(port, () => {

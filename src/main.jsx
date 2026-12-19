@@ -13,7 +13,19 @@ const renderApp = () => root.render(
 
 initializePersistence().then(renderApp).catch((error) => {
   console.error('App initialization failed:', error);
-  renderApp();
+  root.render(
+    <main role="alert" className="min-h-screen grid place-content-center gap-4 bg-emerald-950 p-6 text-center text-white">
+      <h1 className="text-2xl font-bold">MongoDB connection required</h1>
+      <p>{error.message}</p>
+      <button
+        type="button"
+        className="justify-self-center rounded-lg bg-amber-400 px-5 py-2 font-bold text-emerald-950"
+        onClick={() => window.location.reload()}
+      >
+        Retry
+      </button>
+    </main>
+  );
 });
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {

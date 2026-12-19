@@ -1,8 +1,9 @@
 # Islamic Portal (MERN)
 
-The app is a React/Vite client with an Express API and MongoDB persistence. Browser
-localStorage remains available for offline/local use; signed-in admin changes are
-also synchronized to MongoDB.
+The app is a React/Vite client with an Express API and MongoDB persistence.
+Editable app data is loaded from MongoDB and held in memory while the page is open;
+it is not written to browser localStorage. Admin changes are saved to MongoDB
+collections as they are made.
 
 ## Setup
 
@@ -38,9 +39,33 @@ also synchronized to MongoDB.
 
 5. Open `http://localhost:5173`.
 
-The app UI is available without MongoDB and stores changes in that browser only.
-MongoDB-backed shared persistence and admin sign-in require the corresponding
-environment variables. The API listens on port `3001` by default.
+MongoDB must be available to open the app; when it is unavailable, the app pauses
+instead of accepting changes that would only exist in the browser. App data writes
+for published content and confidential settings require an admin session. Global
+display preferences and public submissions are saved directly to MongoDB.
+Unapproved community notes and contact messages are visible only to admins.
+The API listens on port `3001` by default.
+
+Topics, articles, daily Ayat/Hadith, festivals, sheets, library items, and
+settings are stored in the `topics`, `word_docs`, `reference_data`, `festivals`,
+`sheets`, `library_items`, and `settings` collections. Public notes, contact
+submissions, and admin-only meeting/member data use `communitynotes`, `contacts`,
+`secretmeetings`, and `secret_members`. These collections are in the
+`islamic_portal` database.
+Monthly Sheet and Important Topics text cells are auto-translated into Hindi,
+Urdu, and English after typing pauses or when a cell loses focus; the translated
+values update the same row. Library items are translated when saved, and article
+titles and bodies are translated when published. These translations use the
+configured server-side AI provider and are saved through the normal MongoDB
+flow; translation errors are shown instead of silently reporting success.
+Existing browser data is imported when an admin signs in and cleared from browser
+storage only after MongoDB confirms the save. Legacy `app_state` data is migrated
+into the domain collections on admin sign-in. GPS and secret meeting/member data
+are returned only to an authenticated admin.
+The Qibla bearing uses the selected city or GPS coordinates. Live compass
+orientation requires a supported phone sensor, browser permission, and a secure
+context (HTTPS; localhost is allowed). The calculated bearing remains visible
+when live orientation is unavailable.
 
 ## Production
 
