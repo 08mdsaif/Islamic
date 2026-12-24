@@ -58,6 +58,7 @@ values update the same row. Library items are translated when saved, and article
 titles and bodies are translated when published. These translations use the
 configured server-side AI provider and are saved through the normal MongoDB
 flow; translation errors are shown instead of silently reporting success.
+Uploaded files are limited to 3 MB so their encoded data fits within MongoDB save limits; uploaded PDFs open in the in-page preview.
 Existing browser data is imported when an admin signs in and cleared from browser
 storage only after MongoDB confirms the save. Legacy `app_state` data is migrated
 into the domain collections on admin sign-in. GPS and secret meeting/member data

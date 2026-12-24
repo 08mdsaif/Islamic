@@ -9,6 +9,9 @@ import apiRouter from './routes/api.js';
 const app = express();
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 let databaseConnection;
+mongoose.connection.on('disconnected', () => {
+  databaseConnection = undefined;
+});
 const databaseIndependentRoutes = new Set([
   'GET /api/admin/session',
   'POST /api/admin/verify',
@@ -20,9 +23,12 @@ export function connectToDatabase() {
   const uri = process.env.MONGODB_URI;
   if (!uri) return Promise.resolve(false);
   if (mongoose.connection.readyState === 1) return Promise.resolve(true);
+  if (mongoose.connection.readyState === 2) {
+    return databaseConnection || mongoose.connection.asPromise().then(() => true);
+  }
 
   if (!databaseConnection) {
-    databaseConnection = mongoose.connect(uri)
+    databaseConnection = mongoose.connect(uri, { serverSelectionTimeoutMS: 10000 })
       .then(() => true)
       .catch((error) => {
         databaseConnection = undefined;

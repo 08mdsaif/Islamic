@@ -6,10 +6,13 @@ import './index.css';
 
 const root = createRoot(document.getElementById('root'));
 root.render(
-  <main role="status" className="min-h-screen grid place-content-center gap-4 bg-emerald-950 p-6 text-center text-white">
-    <div aria-hidden="true" className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-amber-300/25 border-t-amber-300" />
-    <h1 className="text-xl font-bold">Connecting to MongoDB…</h1>
-    <p className="text-sm text-emerald-100">लोड हो रहा है · Loading your saved data</p>
+  <main role="status" className="min-h-screen grid place-content-center gap-5 bg-emerald-950 p-6 text-center text-white">
+    <div aria-hidden="true" className="relative mx-auto grid h-20 w-20 place-items-center">
+      <div className="absolute inset-0 animate-spin rounded-full border-2 border-amber-300/20 border-t-amber-300 motion-reduce:animate-none" />
+      <div className="absolute inset-3 animate-pulse rounded-full bg-amber-300/10 shadow-[0_0_35px_rgba(251,191,36,0.2)] motion-reduce:animate-none" />
+      <span className="relative text-3xl">📖</span>
+    </div>
+    <h1 className="text-xl font-bold">Welcome to Islamic Knowledge</h1>
   </main>
 );
 const renderApp = () => root.render(

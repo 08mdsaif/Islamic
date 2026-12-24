@@ -162,16 +162,19 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
     function readUploadedFile(file) {
       return new Promise((resolve, reject) => {
         if (!file) return reject(new Error('No file selected'));
-        const maxBytes = 4.5 * 1024 * 1024;
+        const maxBytes = 3 * 1024 * 1024;
         if (file.size > maxBytes) {
-          return reject(new Error('फ़ाइल 4.5 MB से छोटी चुनें ताकि MongoDB में सुरक्षित सहेजी जा सके।'));
+          return reject(new Error('फ़ाइल 3 MB से छोटी चुनें ताकि MongoDB में सुरक्षित सहेजी जा सके।'));
         }
         const isText = file.type.startsWith('text/') || /\.(txt|md|csv|json)$/i.test(file.name);
+        const mime = file.type || (isText
+          ? 'text/plain'
+          : /\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/octet-stream');
         const reader = new FileReader();
         reader.onload = () => {
           resolve({
             name: file.name,
-            mime: file.type || (isText ? 'text/plain' : 'application/octet-stream'),
+            mime,
             sizeKB: Math.max(1, Math.round(file.size / 1024)),
             dataUrl: reader.result,
             isText
@@ -220,7 +223,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
 
     const I18N = {
       hi: {
-        subtitle: 'मोबाइल ऐप (PWA) • सटीक नमाज़ जंतरी, शजरा-ए-नसब, 3-भाषा कैलेंडर, Gemini AI आयत-हदीस व लाइव GPS',
+        // subtitle: 'मोबाइल ऐप (PWA) • सटीक नमाज़ जंतरी, शजरा-ए-नसब, 3-भाषा कैलेंडर, Gemini AI आयत-हदीस व लाइव GPS',
         hints: {
           globalSearch: '🔍 जंतरी, कैलेंडर, रमज़ान, शजरा-ए-नसब, महत्वपूर्ण विषय या किताबें खोजें...',
           topicPrompt: 'कोई इस्लामी विषय लिखें (जैसे: ज़कात, सब्र, नमाज़)...',
@@ -252,11 +255,11 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
         todayTopicLabel: "आज का विषय (Today's Islamic Topic)",
         topicDetailHeading: 'विषय की विस्तृत इस्लामी व्याख्या:',
         dailyAyat: 'आज की आयत (क़ुरआन मजीद)', dailyHadith: 'आज की हदीस (हदीस-ए-नबवी ﷺ)',
-        jantriHeading: 'अनलिमिटेड साल व मासिक नमाज़ जंतरी',
-        calHeading: 'अनलिमिटेड साल 3-मोड कैलेंडर (उर्दू / अंग्रेज़ी / हिंदी)',
+        jantriHeading: 'नमाज़ जंतरी',
+        calHeading: 'कैलेंडर',
         treeHeading: 'संपूर्ण शजरा-ए-नसब / पैग़म्बरी फैमिली ट्री',
         excelHeading: 'मंथली इस्लामिक कंटेंट शीट',
-        impHeading: 'महत्वपूर्ण विषय (Important Topics - अनलिमिटेड शीट)',
+        impHeading: 'महत्वपूर्ण विषय (Important Topics)',
         libHeading: 'इस्लामिक लाइब्रेरी (किताबें, नूरानी क़ायदा, फोटो, PDF व लिंक)',
         qiblaTitle: 'खाना-ए-काबा (मक्का मुकर्रमा) दिशा',
         compassEnable: 'लाइव कंपास चालू करें',
@@ -276,7 +279,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
         edit: 'Edit', save: 'सेव करें', cancel: 'रद्द करें', close: 'बंद करें', deleteLbl: 'हटाएँ'
       },
       ur: {
-        subtitle: 'موبائل ایپ (PWA) • درست نماز جنتری، شجرہ نسب، سہ لسانی کیلنڈر، Gemini AI آیت و حدیث اور لائیو GPS',
+        // subtitle: 'موبائل ایپ (PWA) • درست نماز جنتری، شجرہ نسب، سہ لسانی کیلنڈر، Gemini AI آیت و حدیث اور لائیو GPS',
         hints: {
           globalSearch: '🔍 نماز جنتری، کیلنڈر، رمضان، شجرہ نسب، اہم موضوعات یا کتابیں تلاش کریں...',
           topicPrompt: 'اسلامی موضوع لکھیں (مثلاً: زکوٰۃ، صبر، نماز)...',
@@ -308,11 +311,11 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
         todayTopicLabel: "آج کا موضوع (Today's Islamic Topic)",
         topicDetailHeading: 'موضوع کی تفصیلی اسلامی وضاحت:',
         dailyAyat: 'آج کی آیت (قرآن مجید)', dailyHadith: 'آج کی حدیث (حدیث نبوی ﷺ)',
-        jantriHeading: 'لامحدود سال اور ماہانہ نماز جنتری',
-        calHeading: 'لامحدود سال سہ لسانی کیلنڈر (اردو / انگریزی / ہندی)',
+        jantriHeading: ' نماز جنتری',
+        calHeading: 'کیلنڈر',
         treeHeading: 'مکمل شجرہ نسب / پیغمبری فیملی ٹری',
         excelHeading: 'ماہانہ اسلامی کنٹینٹ شیٹ',
-        impHeading: 'اہم موضوعات (Important Topics - لامحدود شیٹ)',
+        impHeading: 'اہم موضوعات (Important Topics)',
         libHeading: 'اسلامی لائبریری (کتابیں، نورانی قاعدہ، تصویر، PDF اور لنکس)',
         qiblaTitle: 'خانہ کعبہ (مکہ مکرمہ) کی سمت',
         compassEnable: 'لائیو کمپاس شروع کریں',
@@ -332,7 +335,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
         edit: 'ترمیم', save: 'محفوظ کریں', cancel: 'منسوخ کریں', close: 'بند کریں', deleteLbl: 'حذف کریں'
       },
       en: {
-        subtitle: 'Mobile App (PWA) • Accurate Namaz Jantri, Prophetic Family Tree, 3-Mode Calendar, Gemini AI & Live GPS',
+        // subtitle: 'Mobile App (PWA) • Accurate Namaz Jantri, Prophetic Family Tree, 3-Mode Calendar, Gemini AI & Live GPS',
         hints: {
           globalSearch: '🔍 Search prayer times, calendar, Ramadan, family tree, topics, or books...',
           topicPrompt: 'Enter an Islamic topic (e.g. Zakat, patience, prayer)...',
@@ -364,11 +367,11 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
         todayTopicLabel: "Today's Islamic Topic",
         topicDetailHeading: 'Detailed Islamic Explanation:',
         dailyAyat: "Today's Verse (Al-Quran)", dailyHadith: "Today's Hadith (Sahih)",
-        jantriHeading: 'Unlimited-Year & Monthly Namaz Jantri',
-        calHeading: 'Unlimited-Year 3-Mode Calendar (Urdu / English / Hindi)',
+        jantriHeading: 'Namaz Jantri',
+        calHeading: 'Calendar',
         treeHeading: 'Complete Prophetic Family Tree (Shajra-e-Nasab)',
         excelHeading: 'Monthly Islamic Content Sheet',
-        impHeading: 'Important Topics (Unlimited Sheet)',
+        impHeading: 'Important Topics',
         libHeading: 'Islamic Library',
         qiblaTitle: 'Direction of Holy Kaaba (Makkah)',
         compassEnable: 'Enable live compass',
@@ -697,6 +700,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
         ip_excel_rows_v2: excelRows,
         ip_imp_rows_v2: impRows
       });
+      const columnResizeRef = useRef(null);
       const translationTimersRef = useRef(new Map());
       const translationVersionsRef = useRef(new Map());
       const dirtyTranslationCellsRef = useRef(new Set());
@@ -821,6 +825,13 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
           throw new Error('The translation service returned an empty translation.');
         }
         return { ...data, [sourceLanguage]: text };
+      };
+
+      const detectTextLanguage = (text) => {
+        if (/[\u0900-\u097f]/u.test(text)) return 'hi';
+        if (/[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff]/u.test(text)) return 'ur';
+        if (/[a-z]/iu.test(text)) return 'en';
+        return uiLang;
       };
 
       useEffect(() => {
@@ -1371,9 +1382,16 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
       // Open Media / Web / Uploaded Photo / Uploaded PDF / Uploaded Text in In-Page Modal
       const openMedia = (title, rawUrl, desc = '', uploadedFile = null) => {
         if (uploadedFile && uploadedFile.dataUrl) {
+          let fileUrl = uploadedFile.dataUrl;
+          const isPdf = uploadedFile.mime === 'application/pdf' || /\.pdf$/i.test(uploadedFile.name);
+          if (isPdf && fileUrl.startsWith('data:')) {
+            const base64 = fileUrl.slice(fileUrl.indexOf(',') + 1);
+            const bytes = Uint8Array.from(atob(base64), character => character.charCodeAt(0));
+            fileUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+          }
           setMediaModal({
             title: `${title} — ${uploadedFile.name}`,
-            url: uploadedFile.dataUrl,
+            url: fileUrl,
             ytId: '',
             desc,
             uploadedFile
@@ -1384,6 +1402,12 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
         const ytId = extractYouTubeId(clean);
         setMediaModal({ title, url: clean, ytId, desc, uploadedFile: null });
       };
+
+      useEffect(() => {
+        return () => {
+          if (mediaModal?.url?.startsWith('blob:')) URL.revokeObjectURL(mediaModal.url);
+        };
+      }, [mediaModal]);
 
       // Library Add / Edit / File Upload Handlers
       const resetLibForm = () => {
@@ -1577,9 +1601,27 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
       };
 
       // ==================== RENDER HELPERS FOR SHEETS (WITH PHOTO / PDF / TEXT UPLOAD COLUMN) ====================
-      const renderDynamicSheet = (cols, rows, setRows, storageKey, filterText, editingId, setEditingId) => {
+      const renderDynamicSheet = (cols, rows, setRows, storageKey, filterText, editingId, setEditingId, setCols, columnsStorageKey) => {
         const q = filterText.trim().toLowerCase();
         const visibleRows = q ? rows.filter(r => cols.some(c => c.key !== 'attachment' && tVal(r[c.key]).toLowerCase().includes(q))) : rows;
+        const defaultColumnWidths = {
+          sr: 80,
+          category: 160,
+          topic: 220,
+          desc: 380,
+          attachment: 200,
+          video: 150,
+          book: 180
+        };
+        const getMinimumColumnWidth = (column) => column.key.startsWith('c_') ? 160 : 80;
+        const getColumnWidth = (column) => Number.isFinite(column.width)
+          ? Math.max(getMinimumColumnWidth(column), Math.min(1000, column.width))
+          : defaultColumnWidths[column.key] || 180;
+        const updateColumnWidth = (key, width, persist = false) => {
+          const nextCols = cols.map(column => column.key === key ? { ...column, width } : column);
+          setCols(nextCols);
+          if (persist) setAppValue(columnsStorageKey, JSON.stringify(nextCols));
+        };
 
         const persistRows = (next) => {
           sheetRowsRef.current[storageKey] = next;
@@ -1610,7 +1652,8 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
             dirtyTranslationCellsRef.current.delete(cellId);
 
             try {
-              const translations = await translateText(text, uiLang);
+              const sourceLanguage = detectTextLanguage(text);
+              const translations = await translateText(text, sourceLanguage);
               if (translationVersionsRef.current.get(cellId) !== version) return;
 
               const currentRows = sheetRowsRef.current[storageKey] || [];
@@ -1633,7 +1676,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                     hi: translations.hi,
                     ur: translations.ur,
                     en: translations.en,
-                    [uiLang]: text
+                    [sourceLanguage]: text
                   }
                 };
               });
@@ -1684,12 +1727,101 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
         return (
           <div className="bg-ivoryCard dark:bg-nightCard rounded-2xl border border-amber-300/60 shadow-xl overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+              <table
+                className="w-full text-left border-collapse text-xs sm:text-sm"
+                style={{
+                  tableLayout: 'fixed',
+                  width: `${cols.reduce((total, column) => total + getColumnWidth(column), isAdmin ? 100 : 0)}px`
+                }}
+              >
+                <colgroup>
+                  {cols.map(column => <col key={column.key} style={{ width: `${getColumnWidth(column)}px` }} />)}
+                  {isAdmin && <col style={{ width: '100px' }} />}
+                </colgroup>
                 <thead className="bg-emeraldDeep text-white uppercase text-[11px] tracking-wider">
                   <tr>
                     {cols.map(c => (
-                      <th key={c.key} className={`px-3 py-3 border-r border-emerald-800 whitespace-nowrap ${c.key === 'desc' ? 'min-w-[380px]' : c.key === 'attachment' ? 'min-w-[200px]' : ''}`}>
-                        {tVal(c.label)}
+                      <th key={c.key} className="relative px-3 py-3 border-r border-emerald-800 whitespace-nowrap">
+                        {isAdmin && c.key.startsWith('c_') ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              aria-label={`Column name: ${tVal(c.label)}`}
+                              value={tVal(c.label)}
+                              onChange={event => {
+                                const nextCols = cols.map(column => column.key === c.key
+                                  ? { ...column, label: { hi: event.target.value, ur: event.target.value, en: event.target.value } }
+                                  : column);
+                                setCols(nextCols);
+                                setAppValue(columnsStorageKey, JSON.stringify(nextCols));
+                              }}
+                              className="w-24 rounded px-1.5 py-1 text-emerald-950"
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Delete column: ${tVal(c.label)}`}
+                              title="Delete column"
+                              onClick={() => {
+                                if (!window.confirm(`Delete the "${tVal(c.label)}" column and its values?`)) return;
+                                const nextCols = cols.filter(column => column.key !== c.key);
+                                const currentRows = sheetRowsRef.current[storageKey] || rows;
+                                const nextRows = currentRows.map(({ [c.key]: _removed, ...row }) => row);
+                                setCols(nextCols);
+                                setAppValue(columnsStorageKey, JSON.stringify(nextCols));
+                                persistRows(nextRows);
+                              }}
+                              className="rounded bg-red-600 px-2 py-1 text-white"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ) : tVal(c.label)}
+                        {isAdmin && (
+                          <div
+                            role="separator"
+                            aria-label={`Resize ${tVal(c.label)} column`}
+                            aria-orientation="vertical"
+                            tabIndex={0}
+                            onPointerDown={event => {
+                              event.preventDefault();
+                              event.currentTarget.setPointerCapture(event.pointerId);
+                              columnResizeRef.current = {
+                                key: c.key,
+                                pointerId: event.pointerId,
+                                startX: event.clientX,
+                                startWidth: getColumnWidth(c)
+                              };
+                            }}
+                            onPointerMove={event => {
+                              const resize = columnResizeRef.current;
+                              if (!resize || resize.key !== c.key || resize.pointerId !== event.pointerId) return;
+                              const width = Math.max(getMinimumColumnWidth(c), Math.min(1000, resize.startWidth + event.clientX - resize.startX));
+                              updateColumnWidth(c.key, width);
+                            }}
+                            onPointerUp={event => {
+                              const resize = columnResizeRef.current;
+                              if (!resize || resize.key !== c.key || resize.pointerId !== event.pointerId) return;
+                              const width = Math.max(getMinimumColumnWidth(c), Math.min(1000, resize.startWidth + event.clientX - resize.startX));
+                              updateColumnWidth(c.key, width, true);
+                              columnResizeRef.current = null;
+                            }}
+                            onPointerCancel={event => {
+                              const resize = columnResizeRef.current;
+                              if (!resize || resize.key !== c.key || resize.pointerId !== event.pointerId) return;
+                              const width = Math.max(getMinimumColumnWidth(c), Math.min(1000, resize.startWidth + event.clientX - resize.startX));
+                              updateColumnWidth(c.key, width, true);
+                              columnResizeRef.current = null;
+                            }}
+                            onKeyDown={event => {
+                              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                              event.preventDefault();
+                              const delta = event.key === 'ArrowRight' ? 16 : -16;
+                              updateColumnWidth(c.key, Math.max(getMinimumColumnWidth(c), Math.min(1000, getColumnWidth(c) + delta)), true);
+                            }}
+                            title="Drag to resize column"
+                            className="absolute right-0 top-0 z-10 h-full w-2 cursor-col-resize touch-none select-none focus:outline focus:outline-2 focus:outline-amber-300"
+                          />
+                        )}
                       </th>
                     ))}
                     {isAdmin && <th className="px-3 py-3 text-center whitespace-nowrap">{dict.edit}</th>}
@@ -1705,7 +1837,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                             const att = r.attachment;
                             const isImg = att && att.mime && att.mime.startsWith('image/');
                             return (
-                              <td key={col.key} className="px-3 py-2.5 border-r border-amber-200/50 min-w-[200px]">
+                              <td key={col.key} className="px-3 py-2.5 border-r border-amber-200/50">
                                 <div className="flex flex-col gap-1.5">
                                   {att ? (
                                     <div className="flex flex-wrap items-center gap-2">
@@ -1767,7 +1899,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                           if (isEd) {
                             if (col.key === 'desc') {
                               return (
-                                <td key={col.key} className="p-2 border-r border-amber-200/50 min-w-[380px]">
+                                <td key={col.key} className="p-2 border-r border-amber-200/50">
                                   <textarea rows="2" value={v} onChange={e => updateCell(r.id, col.key, e.target.value)} onBlur={() => translateCellOnBlur(r.id, col.key)} className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-nightCard border border-amber-400 text-xs" />
                                 </td>
                               );
@@ -1801,7 +1933,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                             );
                           }
                           if (col.key === 'desc') {
-                            return <td key={col.key} className="px-3 py-2.5 border-r border-amber-200/50 min-w-[380px] max-w-[560px] leading-snug">{v}</td>;
+                            return <td key={col.key} className="px-3 py-2.5 border-r border-amber-200/50 leading-snug break-words">{v}</td>;
                           }
                           return (
                             <td key={col.key} className={`px-3 py-2.5 border-r border-amber-200/50 ${col.key === 'topic' ? 'font-bold text-emerald-950 dark:text-amber-200 min-w-[180px]' : ''}`}>
@@ -2125,11 +2257,8 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
             <div className="max-w-7xl mx-auto px-4 py-4 sm:py-5 space-y-4">
               <div className="w-full bg-emerald-950/75 border-2 border-amber-400/60 rounded-3xl px-4 sm:px-5 py-4 shadow-xl flex flex-col lg:flex-row items-center justify-between gap-4">
                 <div className="flex-1 text-center lg:text-left">
-                  <div className="inline-flex items-center gap-2 bg-amber-400/15 border border-amber-400/40 px-3 py-0.5 rounded-full text-[10px] font-extrabold text-amber-300 mb-1">
-                    <span>📱 OFFICIAL MOBILE & WEB APP</span>
-                  </div>
                   <h1 className="text-2xl sm:text-4xl font-black tracking-wide text-amber-200 drop-shadow">
-                    इस्लामिक पोर्टल &nbsp;|&nbsp; ISLAMIC PORTAL
+                    ISLAMIC PORTAL
                   </h1>
                   <p className="text-xs sm:text-sm text-emerald-100/90 mt-1">{dict.subtitle}</p>
                 </div>
@@ -2538,7 +2667,6 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                 <div className="bg-ivoryCard dark:bg-nightCard rounded-2xl p-5 border border-amber-400/50 shadow-md flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-xl font-extrabold text-emerald-950 dark:text-white">📅 {dict.calHeading}</h2>
-                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">Every date box displays all 5 daily prayer start times & matching festivals below.</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {[
@@ -2663,7 +2791,6 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                 <div className="bg-ivoryCard dark:bg-nightCard rounded-2xl p-5 border border-amber-400/50 shadow-md flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-xl font-extrabold text-emerald-950 dark:text-white">📊 {dict.excelHeading}</h2>
-                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">चौड़ा विवरण कॉलम, फ़ाइल / फोटो / PDF अपलोड कॉलम और इन-पेज YouTube / किताब व्यूअर।</p>
                   </div>
                   {isAdmin && (
                     <div className="flex flex-wrap gap-2">
@@ -2682,7 +2809,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                   )}
                 </div>
                 <input type="text" value={excelFilter} onChange={e => setExcelFilter(e.target.value)} placeholder={hint('excelSearch')} className="w-full px-4 py-2.5 rounded-xl bg-ivoryCard dark:bg-nightCard border border-amber-300/60 text-xs sm:text-sm" />
-                {renderDynamicSheet(excelCols, excelRows, setExcelRows, 'ip_excel_rows_v2', excelFilter, editingExcelId, setEditingExcelId)}
+                {renderDynamicSheet(excelCols, excelRows, setExcelRows, 'ip_excel_rows_v2', excelFilter, editingExcelId, setEditingExcelId, setExcelCols, 'ip_excel_cols_v2')}
               </div>
             )}
 
@@ -2692,7 +2819,6 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                 <div className="bg-ivoryCard dark:bg-nightCard rounded-2xl p-5 border border-amber-400/50 shadow-md flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-xl font-extrabold text-emerald-950 dark:text-white">⭐ {dict.impHeading}</h2>
-                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">अनलिमिटेड महत्वपूर्ण इस्लामी विषय, विवरण, फ़ाइल / फोटो / PDF अपलोड, वीडियो लिंक व किताबों के लिंक।</p>
                   </div>
                   {isAdmin && (
                     <div className="flex flex-wrap gap-2">
@@ -2711,7 +2837,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                   )}
                 </div>
                 <input type="text" value={impFilter} onChange={e => setImpFilter(e.target.value)} placeholder={hint('impSearch')} className="w-full px-4 py-2.5 rounded-xl bg-ivoryCard dark:bg-nightCard border border-amber-300/60 text-xs sm:text-sm" />
-                {renderDynamicSheet(impCols, impRows, setImpRows, 'ip_imp_rows_v2', impFilter, editingImpId, setEditingImpId)}
+                {renderDynamicSheet(impCols, impRows, setImpRows, 'ip_imp_rows_v2', impFilter, editingImpId, setEditingImpId, setImpCols, 'ip_imp_cols_v2')}
               </div>
             )}
 
@@ -3301,7 +3427,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                             ⬇️ Download File
                           </a>
                         </div>
-                        <iframe src={mediaModal.uploadedFile.dataUrl} title={mediaModal.title} className="w-full h-[60vh] rounded-2xl border border-amber-300 bg-white" />
+                        <iframe src={mediaModal.url} title={mediaModal.title} className="w-full h-[60vh] rounded-2xl border border-amber-300 bg-white" />
                       </div>
                     )
                   ) : mediaModal.ytId ? (
