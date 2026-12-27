@@ -633,6 +633,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
 
         const tag = node.tagName.toLowerCase();
         if (blockedTags.has(tag)) return null;
+        if (tag === 'br') return <br key={key} />;
         const children = Array.from(node.childNodes).map((child, index) => renderNode(child, `${key}-${index}`));
         if (!allowedTags.has(tag)) return children;
 
