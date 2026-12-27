@@ -46,8 +46,9 @@ display preferences and public submissions are saved directly to MongoDB.
 Unapproved community notes and contact messages are visible only to admins.
 The API listens on port `3001` by default.
 
-Topics, articles, daily Ayat/Hadith, festivals, sheets, library items, and
-settings are stored in the `topics`, `word_docs`, `reference_data`, `festivals`,
+Topics, articles, daily Ayat/Hadith, the editable family tree, festivals, sheets,
+library items, and settings are stored in the `topics`, `word_docs`,
+`reference_data`, `festivals`,
 `sheets`, `library_items`, and `settings` collections. Public notes, contact
 submissions, and admin-only meeting/member data use `communitynotes`, `contacts`,
 `secretmeetings`, and `secret_members`. These collections are in the

@@ -475,6 +475,67 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
       { name: 'नवासे-नवासियाँ (अहल-ए-बैत)', bio: 'हज़रत इमाम हसन (रज़ि.), हज़रत इमाम हुसैन (रज़ि.), हज़रत मोहसिन (रज़ि.), हज़रत ज़ैनब बिन्ते अली (रज़ि.) और हज़रत उम्मे कुलसूम बिन्ते अली (रज़ि.)।' }
     ];
 
+    function createDefaultFamilyTree() {
+      const stageTitles = [
+        'चरण 1: हज़रत आदम (अ.) से हज़रत इब्राहीम (अ.) तक (20 पीढ़ियाँ)',
+        'चरण 2: हज़रत इस्माईल (अ.) से हज़रत अदनान तक (47 पीढ़ियाँ)',
+        'चरण 3: अदनान से हुज़ूर सल्लल्लाहु अलैहि वसल्लम तक (सर्वसम्मत 21 पीढ़ियाँ)'
+      ];
+      const stageBadges = [
+        'bg-emeraldDeep text-amber-300',
+        'bg-amber-700 text-white',
+        'bg-emeraldDeep text-amber-300'
+      ];
+      const prophetBio = 'वालिद-ए-मुहतरम: हज़रत अब्दुल्लाह (रज़ि.) • वालिदा-ए-माजिदा: हज़रत आमिना बिन्ते वहब (रज़ि.) — ख़ातमुन नबिय्यीन ﷺ।';
+      const lineage = [LINEAGE_PART1, LINEAGE_PART2, LINEAGE_PART3];
+
+      return {
+        lineageStages: lineage.map((names, stageIndex) => ({
+          title: stageTitles[stageIndex],
+          badge: stageBadges[stageIndex],
+          nodes: names.map((name, nodeIndex) => ({
+            name,
+            bio: stageIndex === 2 && nodeIndex === names.length - 1
+              ? prophetBio
+              : `${name} — ${stageTitles[stageIndex]}`
+          }))
+        })),
+        wives: PROPHET_WIVES.map(wife => ({ ...wife })),
+        children: PROPHET_CHILDREN.map(child => ({ ...child }))
+      };
+    }
+
+    function mergeFamilyTree(savedTree) {
+      const defaults = createDefaultFamilyTree();
+      if (!savedTree || typeof savedTree !== 'object') return defaults;
+
+      const mergeNodes = (defaultNodes, savedNodes) => defaultNodes.map((node, index) => {
+        const savedNode = Array.isArray(savedNodes) ? savedNodes[index] : null;
+        return {
+          name: typeof savedNode?.name === 'string' ? savedNode.name : node.name,
+          bio: typeof savedNode?.bio === 'string' ? savedNode.bio : node.bio
+        };
+      });
+
+      return {
+        lineageStages: defaults.lineageStages.map((stage, index) => ({
+          ...stage,
+          nodes: mergeNodes(stage.nodes, savedTree.lineageStages?.[index]?.nodes)
+        })),
+        wives: mergeNodes(defaults.wives, savedTree.wives),
+        children: mergeNodes(defaults.children, savedTree.children)
+      };
+    }
+
+    function loadFamilyTree() {
+      try {
+        return mergeFamilyTree(JSON.parse(getAppValue('ip_family_tree') || 'null'));
+      } catch (error) {
+        console.error('Could not read the saved family tree:', error);
+        return createDefaultFamilyTree();
+      }
+    }
+
     const COUNTING_GUIDE = [
       { ar: '١ - وَاحِد', ur: '۱ - ایک', hi: 'वाहिद (1 - एक)' },
       { ar: '٢ - اِثْنَان', ur: '۲ - دو', hi: 'इस्नान (2 - दो)' },
@@ -803,8 +864,15 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
         try { return JSON.parse(getAppValue('ip_festivals') || 'null') || INITIAL_FESTIVALS; } catch { return INITIAL_FESTIVALS; }
       });
 
-      // Tree Selected Item
-      const [selectedTreeNode, setSelectedTreeNode] = useState({ name: '88. हज़रत मुहम्मद मुस्तफ़ा ﷺ', bio: 'वालिद-ए-मुहतरम: हज़रत अब्दुल्लाह (रज़ि.) • वालिदा-ए-माजिदा: हज़रत आमिना बिन्ते वहब (रज़ि.) — ख़ातमुन नबिय्यीन ﷺ।' });
+      // Family Tree
+      const [familyTreeData, setFamilyTreeData] = useState(loadFamilyTree);
+      const [selectedTreeNode, setSelectedTreeNode] = useState(() => {
+        const stageIndex = 2;
+        const nodeIndex = familyTreeData.lineageStages[stageIndex].nodes.length - 1;
+        return { ...familyTreeData.lineageStages[stageIndex].nodes[nodeIndex], kind: 'lineage', stageIndex, nodeIndex };
+      });
+      const [treeEditDraft, setTreeEditDraft] = useState(null);
+      const [treeSaving, setTreeSaving] = useState(false);
 
       // Monthly Excel Sheet & Important Topics Sheet (Includes dedicated "attachment" column for Photo / PDF / Text upload)
       const [excelCols, setExcelCols] = useState(() => {
@@ -1038,6 +1106,69 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
         return uiLang;
       };
 
+      const selectFamilyTreeNode = (node, selection) => {
+        setSelectedTreeNode({ ...node, ...selection });
+        setTreeEditDraft(isAdmin ? { name: node.name, bio: node.bio } : null);
+      };
+
+      const saveFamilyTreeNode = async () => {
+        if (!treeEditDraft?.name?.trim()) {
+          notify('Enter a name for this family member.', true);
+          return;
+        }
+        setTreeSaving(true);
+        const updatedNode = {
+          name: treeEditDraft.name.trim(),
+          bio: treeEditDraft.bio.trim()
+        };
+        let nextTree;
+
+        if (selectedTreeNode.kind === 'lineage') {
+          const stage = familyTreeData.lineageStages[selectedTreeNode.stageIndex];
+          if (!stage?.nodes[selectedTreeNode.nodeIndex]) {
+            setTreeSaving(false);
+            notify('Select a family member before saving.', true);
+            return;
+          }
+          nextTree = {
+            ...familyTreeData,
+            lineageStages: familyTreeData.lineageStages.map((item, stageIndex) => stageIndex === selectedTreeNode.stageIndex
+              ? {
+                  ...item,
+                  nodes: item.nodes.map((node, nodeIndex) => nodeIndex === selectedTreeNode.nodeIndex ? updatedNode : node)
+                }
+              : item)
+          };
+        } else if (selectedTreeNode.kind === 'wife') {
+          nextTree = {
+            ...familyTreeData,
+            wives: familyTreeData.wives.map((node, index) => index === selectedTreeNode.nodeIndex ? updatedNode : node)
+          };
+        } else if (selectedTreeNode.kind === 'child') {
+          nextTree = {
+            ...familyTreeData,
+            children: familyTreeData.children.map((node, index) => index === selectedTreeNode.nodeIndex ? updatedNode : node)
+          };
+        } else {
+          setTreeSaving(false);
+          notify('Select a family member before saving.', true);
+          return;
+        }
+
+        try {
+          setFamilyTreeData(nextTree);
+          setAppValue('ip_family_tree', JSON.stringify(nextTree));
+          await flushAppState();
+          setSelectedTreeNode({ ...selectedTreeNode, ...updatedNode });
+          setTreeEditDraft(null);
+          notify('Family tree member saved.');
+        } catch (error) {
+          notify(error.message, true);
+        } finally {
+          setTreeSaving(false);
+        }
+      };
+
       useEffect(() => {
         let mounted = true;
         apiRequest('/api/health')
@@ -1098,6 +1229,26 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
               setMeetingDetails({ ...initialMeetingDetails, ...JSON.parse(savedMeeting) });
             } catch (error) {
               console.error('Could not read saved meeting details:', error);
+            }
+          }
+          const savedFamilyTree = event.detail.ip_family_tree;
+          if (typeof savedFamilyTree === 'string') {
+            try {
+              const loadedTree = mergeFamilyTree(JSON.parse(savedFamilyTree));
+              setFamilyTreeData(loadedTree);
+              setSelectedTreeNode(current => {
+                const node = current.kind === 'lineage'
+                  ? loadedTree.lineageStages[current.stageIndex]?.nodes[current.nodeIndex]
+                  : current.kind === 'wife'
+                    ? loadedTree.wives[current.nodeIndex]
+                    : current.kind === 'child'
+                      ? loadedTree.children[current.nodeIndex]
+                      : null;
+                return node ? { ...current, ...node } : current;
+              });
+              setTreeEditDraft(null);
+            } catch (error) {
+              console.error('Could not read saved family tree:', error);
             }
           }
         };
@@ -2932,22 +3083,18 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                 </div>
 
                 <div className="bg-ivoryCard dark:bg-nightCard rounded-3xl p-5 sm:p-8 border-2 border-goldAntique shadow-xl space-y-6">
-                  {[
-                    { title: 'चरण 1: हज़रत आदम (अ.) से हज़रत इब्राहीम (अ.) तक (20 पीढ़ियाँ)', list: LINEAGE_PART1, badge: 'bg-emeraldDeep text-amber-300' },
-                    { title: 'चरण 2: हज़रत इस्माईल (अ.) से हज़रत अदनान तक (47 पीढ़ियाँ)', list: LINEAGE_PART2, badge: 'bg-amber-700 text-white' },
-                    { title: 'चरण 3: अदनान से हुज़ूर सल्लल्लाहु अलैहि वसल्लम तक (सर्वसम्मत 21 पीढ़ियाँ)', list: LINEAGE_PART3, badge: 'bg-emeraldDeep text-amber-300' }
-                  ].map((stg, sIdx) => (
+                  {familyTreeData.lineageStages.map((stg, sIdx) => (
                     <div key={sIdx} className="border-2 border-emerald-700/50 rounded-2xl p-4 bg-parchment/70 dark:bg-emerald-950/50">
                       <div className="text-center mb-3">
                         <span className={`${stg.badge} text-xs font-extrabold px-3 py-1 rounded-full`}>{stg.title}</span>
                       </div>
                       <div className="flex flex-wrap items-center justify-center gap-1.5 text-xs">
-                        {stg.list.map((name, i) => (
+                        {stg.nodes.map((node, i) => (
                           <Fragment key={i}>
-                            <button type="button" onClick={() => setSelectedTreeNode({ name, bio: `${name} — ${stg.title}` })} className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-nightCard border border-amber-400/70 hover:bg-emeraldDeep hover:text-white font-bold transition shadow-sm">
-                              {name}
+                            <button type="button" onClick={() => selectFamilyTreeNode(node, { kind: 'lineage', stageIndex: sIdx, nodeIndex: i })} className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-nightCard border border-amber-400/70 hover:bg-emeraldDeep hover:text-white font-bold transition shadow-sm">
+                              {node.name}
                             </button>
-                            {i < stg.list.length - 1 && <span className="text-amber-600 font-extrabold">→</span>}
+                            {i < stg.nodes.length - 1 && <span className="text-amber-600 font-extrabold">→</span>}
                           </Fragment>
                         ))}
                       </div>
@@ -2957,7 +3104,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                   <div className="border-4 border-goldAntique rounded-3xl p-5 bg-gradient-to-b from-emeraldDeep to-emerald-950 text-white shadow-2xl space-y-5">
                     <div className="text-center border-b border-amber-400/40 pb-4">
                       <span className="font-arabic text-2xl sm:text-3xl text-amber-300 block" dir="rtl">مُحَمَّدٌ رَسُولُ اللّٰهِ خَاتَمُ النَّبِيِّينَ ﷺ</span>
-                      <h3 className="text-xl sm:text-2xl font-black text-white mt-1">हज़रत मुहम्मद मुस्तफ़ा सल्लल्लाहु अलैहि वसल्लम</h3>
+                      <h3 className="text-xl sm:text-2xl font-black text-white mt-1">{familyTreeData.lineageStages[2].nodes.at(-1).name.replace(/^\d+\.\s*/, '')}</h3>
                       <p className="text-xs text-emerald-200 mt-1">वालिद-ए-मुहतरम: हज़रत अब्दुल्लाह (रज़ि.) • वालिदा-ए-माजिदा: हज़रत आमिना बिन्ते वहब (रज़ि.)</p>
                     </div>
 
@@ -2965,8 +3112,8 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                       <div className="bg-emerald-900/75 border-2 border-amber-400/60 rounded-2xl p-4 space-y-2.5">
                         <h4 className="text-sm font-extrabold text-amber-300 border-b border-amber-400/30 pb-2">👑 अज़वाज-ए-मुतह्हरात (उम्मुल मोमिनीन / पत्नियाँ)</h4>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
-                          {PROPHET_WIVES.map((w, i) => (
-                            <button key={i} type="button" onClick={() => setSelectedTreeNode(w)} className="text-left p-2 rounded-xl bg-emerald-950/70 hover:bg-amber-400 hover:text-emerald-950 border border-amber-400/40 font-semibold transition">
+                          {familyTreeData.wives.map((w, i) => (
+                            <button key={i} type="button" onClick={() => selectFamilyTreeNode(w, { kind: 'wife', nodeIndex: i })} className="text-left p-2 rounded-xl bg-emerald-950/70 hover:bg-amber-400 hover:text-emerald-950 border border-amber-400/40 font-semibold transition">
                               {w.name}
                             </button>
                           ))}
@@ -2976,8 +3123,8 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                       <div className="bg-emerald-900/75 border-2 border-amber-400/60 rounded-2xl p-4 space-y-2.5">
                         <h4 className="text-sm font-extrabold text-amber-300 border-b border-amber-400/30 pb-2">🌟 औलाद-ए-मुबारक (3 शहज़ादे व 4 शहज़ादियाँ) और नवासे</h4>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                          {PROPHET_CHILDREN.map((c, i) => (
-                            <button key={i} type="button" onClick={() => setSelectedTreeNode(c)} className="text-left p-2.5 rounded-xl bg-emerald-950/70 hover:bg-amber-400 hover:text-emerald-950 border border-amber-400/40 font-semibold transition">
+                          {familyTreeData.children.map((c, i) => (
+                            <button key={i} type="button" onClick={() => selectFamilyTreeNode(c, { kind: 'child', nodeIndex: i })} className="text-left p-2.5 rounded-xl bg-emerald-950/70 hover:bg-amber-400 hover:text-emerald-950 border border-amber-400/40 font-semibold transition">
                               {c.name}
                             </button>
                           ))}
@@ -2988,8 +3135,42 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                 </div>
 
                 <div className="bg-ivoryCard dark:bg-nightCard rounded-2xl p-5 border-l-4 border-emeraldDeep dark:border-amber-400 shadow-lg">
-                  <h3 className="text-lg font-extrabold text-emerald-950 dark:text-white">{selectedTreeNode.name}</h3>
-                  <p className="text-sm text-slate-700 dark:text-slate-200 mt-1">{selectedTreeNode.bio}</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-lg font-extrabold text-emerald-950 dark:text-white">{selectedTreeNode.name}</h3>
+                    {isAdmin && !treeEditDraft && (
+                      <button type="button" onClick={() => setTreeEditDraft({ name: selectedTreeNode.name, bio: selectedTreeNode.bio })} className="px-3 py-1.5 rounded-lg bg-amber-400 text-emerald-950 text-xs font-bold">
+                        ✎ {dict.edit}
+                      </button>
+                    )}
+                  </div>
+                  {treeEditDraft ? (
+                    <div className="mt-3 space-y-2">
+                      <input
+                        type="text"
+                        value={treeEditDraft.name}
+                        onChange={event => setTreeEditDraft({ ...treeEditDraft, name: event.target.value })}
+                        aria-label="Family member name"
+                        className="w-full px-3 py-2 rounded-lg bg-white dark:bg-nightCard border border-amber-300 text-sm"
+                      />
+                      <textarea
+                        rows="3"
+                        value={treeEditDraft.bio}
+                        onChange={event => setTreeEditDraft({ ...treeEditDraft, bio: event.target.value })}
+                        aria-label="Family member details"
+                        className="w-full px-3 py-2 rounded-lg bg-white dark:bg-nightCard border border-amber-300 text-sm"
+                      />
+                      <div className="flex gap-2">
+                        <button type="button" disabled={treeSaving} onClick={saveFamilyTreeNode} className="px-3 py-1.5 rounded-lg bg-emeraldDeep text-white text-xs font-bold disabled:opacity-60">
+                          {treeSaving ? 'Saving…' : dict.save}
+                        </button>
+                        <button type="button" disabled={treeSaving} onClick={() => setTreeEditDraft(null)} className="px-3 py-1.5 rounded-lg border border-amber-400 text-xs font-bold disabled:opacity-60">
+                          {dict.cancel}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-slate-700 dark:text-slate-200 mt-1 whitespace-pre-wrap">{selectedTreeNode.bio}</p>
+                  )}
                 </div>
               </div>
             )}

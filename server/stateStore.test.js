@@ -25,12 +25,13 @@ test('writes editable data to its domain collections as typed MongoDB fields', a
     ip_topics_pool: JSON.stringify([{ topic: { en: 'Umrah' } }]),
     ip_active_topic_idx: '0',
     ip_festivals: JSON.stringify([{ title: { en: 'Eid' } }]),
+    ip_family_tree: JSON.stringify({ wives: [{ name: 'Aisha' }] }),
     ip_ui_lang: 'en'
   });
 
   assert.deepEqual(
     writes.map(({ collection }) => collection).sort(),
-    ['festivals', 'settings', 'topics']
+    ['festivals', 'reference_data', 'settings', 'topics']
   );
   const topics = writes.find(({ collection }) => collection === 'topics');
   assert.deepEqual(topics.filter, { _id: 'global' });
@@ -38,6 +39,9 @@ test('writes editable data to its domain collections as typed MongoDB fields', a
   assert.equal(topics.update.$set['data.activeIndex'], 0);
   assert.equal(topics.options.upsert, true);
   assert.ok(topics.update.$set.updatedAt instanceof Date);
+  const familyTree = writes.find(({ collection }) => collection === 'reference_data');
+  assert.deepEqual(familyTree.filter, { _id: 'family_tree' });
+  assert.deepEqual(familyTree.update.$set['data.tree'], { wives: [{ name: 'Aisha' }] });
 });
 
 test('prefers domain documents and hides saved GPS from unauthenticated reads', async () => {
@@ -71,6 +75,7 @@ test('prefers domain documents and hides saved GPS from unauthenticated reads', 
 test('only global preferences can be written without admin sign-in', () => {
   assert.equal(canWriteAppState(['ip_ui_lang', 'ip_hijri_offset'], false), true);
   assert.equal(canWriteAppState(['ip_topics_pool'], false), false);
+  assert.equal(canWriteAppState(['ip_family_tree'], false), false);
   assert.equal(canWriteAppState(['ip_saved_gps'], false), false);
   assert.equal(canWriteAppState(['ip_topics_pool'], true), true);
 });

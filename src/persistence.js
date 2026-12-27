@@ -18,6 +18,7 @@ const stateKeys = [
   'ip_ai_provider',
   'ip_content_mode',
   'ip_word_docs',
+  'ip_family_tree',
   'ip_secret_meeting',
   'ip_secret_members'
 ];

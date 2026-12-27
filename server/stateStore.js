@@ -16,6 +16,7 @@ export const stateStorage = {
   ip_ai_provider: { collection: 'settings', id: 'global', field: 'aiProvider' },
   ip_content_mode: { collection: 'settings', id: 'global', field: 'contentMode' },
   ip_word_docs: { collection: 'word_docs', id: 'global', field: 'items' },
+  ip_family_tree: { collection: 'reference_data', id: 'family_tree', field: 'tree' },
   ip_secret_meeting: { collection: 'secretmeetings', id: 'global', field: 'details', adminOnly: true },
   ip_secret_members: { collection: 'secret_members', id: 'global', field: 'members', adminOnly: true }
 };
