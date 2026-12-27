@@ -655,8 +655,9 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
       return Array.from(body.childNodes).map((node, index) => renderNode(node, `article-${index}`));
     }
 
-    function RichTextEditor({ value, onChange, placeholder, onBlur }) {
+    function RichTextEditor({ value, onChange, placeholder, onBlur, toolbarOnFocus = false }) {
       const editorRef = useRef(null);
+      const [isFocused, setIsFocused] = useState(false);
       const toolbarItems = [
         { label: 'B', title: 'Bold', command: 'bold', className: 'font-bold' },
         { label: 'I', title: 'Italic', command: 'italic', className: 'italic' },
@@ -686,21 +687,23 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
 
       return (
         <div className="overflow-hidden rounded-xl border border-amber-300 bg-white dark:bg-nightCard">
-          <div className="flex flex-wrap gap-1 border-b border-amber-200 p-1.5 dark:border-emerald-800" role="toolbar" aria-label="Text formatting">
-            {toolbarItems.map(item => (
-              <button
-                key={item.title}
-                type="button"
-                title={item.title}
-                aria-label={item.title}
-                onMouseDown={event => event.preventDefault()}
-                onClick={() => applyFormat(item.command, item.value)}
-                className={`min-w-8 rounded-md px-2 py-1.5 text-xs text-slate-700 hover:bg-amber-100 dark:text-slate-100 dark:hover:bg-emerald-900 ${item.className || ''}`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
+          {(!toolbarOnFocus || isFocused) && (
+            <div className="flex flex-wrap gap-1 border-b border-amber-200 p-1.5 dark:border-emerald-800" role="toolbar" aria-label="Text formatting">
+              {toolbarItems.map(item => (
+                <button
+                  key={item.title}
+                  type="button"
+                  title={item.title}
+                  aria-label={item.title}
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={() => applyFormat(item.command, item.value)}
+                  className={`min-w-8 rounded-md px-2 py-1.5 text-xs text-slate-700 hover:bg-amber-100 dark:text-slate-100 dark:hover:bg-emerald-900 ${item.className || ''}`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
           <div
             ref={editorRef}
             contentEditable
@@ -709,8 +712,12 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
             aria-label={placeholder}
             aria-multiline="true"
             data-placeholder={placeholder}
+            onFocus={() => setIsFocused(true)}
             onInput={event => onChange(event.currentTarget.innerHTML)}
-            onBlur={onBlur}
+            onBlur={event => {
+              setIsFocused(false);
+              onBlur?.(event);
+            }}
             onPaste={event => {
               event.preventDefault();
               document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
@@ -1839,7 +1846,9 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
 
           const version = (translationVersionsRef.current.get(cellId) || 0) + 1;
           translationVersionsRef.current.set(cellId, version);
-          const translationText = key === 'desc' ? richTextToPlainText(text) : text;
+          const translationText = ['video', 'book', 'attachment'].includes(key)
+            ? text
+            : richTextToPlainText(text);
           if (!translationText.trim() || !/[\p{L}]/u.test(translationText)) {
             dirtyTranslationCellsRef.current.delete(cellId);
             translationTimersRef.current.delete(cellId);
@@ -2045,14 +2054,14 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                                         <img
                                           src={att.dataUrl}
                                           alt={att.name}
-                                          onClick={() => openMedia(tVal(r.topic), '', tVal(r.desc), att)}
+                                          onClick={() => openMedia(richTextToPlainText(tVal(r.topic)), '', tVal(r.desc), att)}
                                           className="w-10 h-10 object-cover rounded-lg border border-amber-400 cursor-pointer shrink-0"
                                         />
                                       )}
                                       <div className="min-w-0 flex-1">
                                         <button
                                           type="button"
-                                          onClick={() => openMedia(tVal(r.topic), '', tVal(r.desc), att)}
+                                          onClick={() => openMedia(richTextToPlainText(tVal(r.topic)), '', tVal(r.desc), att)}
                                           className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-emerald-950 text-[11px] font-extrabold shadow inline-flex items-center gap-1"
                                         >
                                           <span>{isImg ? '🖼️' : att.isText ? '📄' : '📕'}</span>
@@ -2097,47 +2106,47 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
 
                           const v = tVal(r[col.key]);
                           if (isEd) {
-                            if (col.key === 'desc') {
-                              return (
-                                <td key={col.key} className="p-2 border-r border-amber-200/50">
-                                  <RichTextEditor value={v} onChange={value => updateCell(r.id, col.key, value)} onBlur={() => translateCellOnBlur(r.id, col.key)} placeholder={hint(uiLang === 'hi' ? 'detailHi' : uiLang === 'ur' ? 'detailUr' : 'detailEn')} />
-                                </td>
-                              );
-                            }
                             return (
                               <td key={col.key} className="p-2 border-r border-amber-200/50">
-                                <input type="text" value={v} onChange={e => updateCell(r.id, col.key, e.target.value)} onBlur={() => translateCellOnBlur(r.id, col.key)} placeholder={col.key === 'video' ? 'https://youtube.com/...' : ''} className="w-full min-w-[130px] px-2 py-1.5 rounded-lg bg-white dark:bg-nightCard border border-amber-400 text-xs" />
+                                <RichTextEditor
+                                  value={v}
+                                  onChange={value => updateCell(r.id, col.key, value)}
+                                  onBlur={() => translateCellOnBlur(r.id, col.key)}
+                                  placeholder={col.key === 'video' ? 'https://youtube.com/...' : tVal(col.label)}
+                                  toolbarOnFocus
+                                />
                               </td>
                             );
                           }
                           if (col.key === 'video') {
-                            const ytId = extractYouTubeId(v);
-                            if (!v) return <td key={col.key} className="px-3 py-2.5 border-r border-amber-200/50 text-slate-400">—</td>;
+                            const videoUrl = richTextToPlainText(v);
+                            const ytId = extractYouTubeId(videoUrl);
+                            if (!videoUrl) return <td key={col.key} className="px-3 py-2.5 border-r border-amber-200/50 text-slate-400">—</td>;
                             return (
-                              <td key={col.key} className="px-3 py-2.5 border-r border-amber-200/50 whitespace-nowrap">
-                                <button type="button" onClick={() => openMedia(tVal(r.topic), v, tVal(r.desc))} className={`px-3 py-1.5 rounded-lg ${ytId ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700'} text-white text-xs font-bold shadow`}>
+                              <td key={col.key} className="px-3 py-2.5 border-r border-amber-200/50">
+                                <div className="rich-text-content break-all">{renderRichText(v)}</div>
+                                <button type="button" onClick={() => openMedia(richTextToPlainText(tVal(r.topic)), videoUrl, tVal(r.desc))} className={`mt-1 px-3 py-1.5 rounded-lg ${ytId ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700'} text-white text-xs font-bold shadow`}>
                                   ▶ {ytId ? dict.watchHere : dict.openHere}
                                 </button>
                               </td>
                             );
                           }
                           if (col.key === 'book') {
-                            if (!v) return <td key={col.key} className="px-3 py-2.5 border-r border-amber-200/50 text-slate-400">—</td>;
-                            const isUrl = /^https?:\/\//i.test(normalizeUrl(v)) && (v.includes('.') || v.includes('/'));
+                            const bookValue = richTextToPlainText(v);
+                            if (!bookValue) return <td key={col.key} className="px-3 py-2.5 border-r border-amber-200/50 text-slate-400">—</td>;
+                            const isUrl = /^https?:\/\//i.test(normalizeUrl(bookValue)) && (bookValue.includes('.') || bookValue.includes('/'));
                             return (
-                              <td key={col.key} className="px-3 py-2.5 border-r border-amber-200/50 whitespace-nowrap">
-                                <button type="button" onClick={() => openMedia(isUrl ? tVal(r.topic) : v, isUrl ? v : '', tVal(r.desc))} className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow">
-                                  📖 {isUrl ? dict.openHere : v}
+                              <td key={col.key} className="px-3 py-2.5 border-r border-amber-200/50">
+                                <div className="rich-text-content break-all">{renderRichText(v)}</div>
+                                <button type="button" onClick={() => openMedia(isUrl ? richTextToPlainText(tVal(r.topic)) : bookValue, isUrl ? bookValue : '', tVal(r.desc))} className="mt-1 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow">
+                                  📖 {isUrl ? dict.openHere : bookValue}
                                 </button>
                               </td>
                             );
                           }
-                          if (col.key === 'desc') {
-                            return <td key={col.key} className="rich-text-content px-3 py-2.5 border-r border-amber-200/50 leading-snug break-words">{renderRichText(v)}</td>;
-                          }
                           return (
-                            <td key={col.key} className={`px-3 py-2.5 border-r border-amber-200/50 ${col.key === 'topic' ? 'font-bold text-emerald-950 dark:text-amber-200 min-w-[180px]' : ''}`}>
-                              {v}
+                            <td key={col.key} className={`rich-text-content px-3 py-2.5 border-r border-amber-200/50 ${col.key === 'topic' ? 'font-bold text-emerald-950 dark:text-amber-200 min-w-[180px]' : ''}`}>
+                              {renderRichText(v)}
                             </td>
                           );
                         })}
@@ -3657,7 +3666,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                     </>
                   ) : (
                     <div className="bg-ivoryCard dark:bg-nightCard p-5 rounded-2xl border border-amber-300">
-                      <p className="text-sm leading-relaxed whitespace-pre-line">{mediaModal.desc || mediaModal.url}</p>
+                      <div className="rich-text-content text-sm leading-relaxed">{renderRichText(mediaModal.desc || mediaModal.url)}</div>
                     </div>
                   )}
                 </div>
