@@ -22,6 +22,10 @@ body {
     .font-urdu { font-family: 'Noto Nastaliq Urdu', serif; line-height: 2.2; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .rich-text-content p { margin: 0.25rem 0; }
+    .rich-text-content ul { list-style-type: disc; margin: 0.25rem 0; padding-left: 1.25rem; }
+    .rich-text-content ol { list-style-type: decimal; margin: 0.25rem 0; padding-left: 1.25rem; }
+    .rich-text-content li { margin: 0.125rem 0; }
     @media print {
       .no-print { display: none !important; }
       body { background: #ffffff !important; color: #000000 !important; padding-bottom: 0 !important; }

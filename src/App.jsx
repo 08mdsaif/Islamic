@@ -524,6 +524,202 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
       }
     ];
 
+    function escapeRichTextHtml(text) {
+      return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function markdownToRichHtml(markdown) {
+      const formatInline = (text) => escapeRichTextHtml(text)
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/__([^_]+)__/g, '<strong>$1</strong>')
+        .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+        .replace(/_([^_]+)_/g, '<em>$1</em>')
+        .replace(/~~(.+?)~~/g, '<s>$1</s>');
+      const blocks = [];
+      let paragraphLines = [];
+      let listType = '';
+      let listItems = [];
+
+      const flushParagraph = () => {
+        if (paragraphLines.length) blocks.push(`<p>${paragraphLines.map(formatInline).join('<br>')}</p>`);
+        paragraphLines = [];
+      };
+      const flushList = () => {
+        if (listItems.length) blocks.push(`<${listType}>${listItems.map(item => `<li>${formatInline(item)}</li>`).join('')}</${listType}>`);
+        listItems = [];
+        listType = '';
+      };
+
+      for (const line of String(markdown || '').replace(/\r\n?/g, '\n').split('\n')) {
+        const bullet = line.match(/^\s*[-*+•]\s+(.+)$/);
+        const numbered = line.match(/^\s*\d+[.)]\s+(.+)$/);
+        const nextListType = bullet ? 'ul' : numbered ? 'ol' : '';
+        if (nextListType) {
+          flushParagraph();
+          if (listType && listType !== nextListType) flushList();
+          listType = nextListType;
+          listItems.push((bullet || numbered)[1]);
+        } else {
+          flushList();
+          if (line.trim()) paragraphLines.push(line);
+          else flushParagraph();
+        }
+      }
+      flushParagraph();
+      flushList();
+      return blocks.join('');
+    }
+
+    function normalizeRichTextHtml(value) {
+      const html = String(value || '');
+      const allowedTags = new Set([
+        'strong', 'b', 'em', 'i', 'u', 's', 'del', 'p', 'div', 'br',
+        'ul', 'ol', 'li', 'blockquote', 'h1', 'h2', 'h3'
+      ]);
+      if (!/<(?:strong|b|em|i|u|s|del|p|div|br|ul|ol|li|blockquote|h[1-3])\b/i.test(html)) {
+        return markdownToRichHtml(html);
+      }
+
+      const body = new DOMParser().parseFromString(html, 'text/html').body;
+      const serialize = (node) => {
+        if (node.nodeType === Node.TEXT_NODE) return escapeRichTextHtml(node.textContent || '');
+        if (node.nodeType !== Node.ELEMENT_NODE) return '';
+
+        const tag = node.tagName.toLowerCase();
+        if (['script', 'style', 'iframe', 'object', 'svg', 'math'].includes(tag)) return '';
+        const children = Array.from(node.childNodes).map(serialize).join('');
+        if (!allowedTags.has(tag)) return children;
+
+        const safeTag = tag === 'b' ? 'strong'
+          : tag === 'i' ? 'em'
+            : tag === 'del' ? 's'
+              : /^h[12]$/.test(tag) ? 'h3'
+                : tag;
+        const alignment = ['left', 'center', 'right', 'justify'].includes(node.style.textAlign)
+          ? ` style="text-align:${node.style.textAlign}"`
+          : '';
+        if (safeTag === 'br') return '<br>';
+        return `<${safeTag}${alignment}>${children}</${safeTag}>`;
+      };
+
+      return Array.from(body.childNodes).map(serialize).join('');
+    }
+
+    function richTextToPlainText(html) {
+      const normalizedHtml = normalizeRichTextHtml(html);
+      const body = new DOMParser().parseFromString(normalizedHtml, 'text/html').body;
+      const blockTags = new Set(['div', 'p', 'li', 'h1', 'h2', 'h3', 'blockquote']);
+      const extractText = (node) => {
+        if (node.nodeType === Node.TEXT_NODE) return node.textContent || '';
+        if (node.nodeType !== Node.ELEMENT_NODE) return '';
+        if (node.tagName === 'BR') return '\n';
+        const text = Array.from(node.childNodes).map(extractText).join('');
+        return blockTags.has(node.tagName.toLowerCase()) ? `${text}\n` : text;
+      };
+      return Array.from(body.childNodes).map(extractText).join('').replace(/\n{3,}/g, '\n\n').trim();
+    }
+
+    function renderRichText(html) {
+      const body = new DOMParser().parseFromString(normalizeRichTextHtml(html), 'text/html').body;
+      const allowedTags = new Set([
+        'strong', 'b', 'em', 'i', 'u', 's', 'del', 'p', 'div', 'br',
+        'ul', 'ol', 'li', 'blockquote', 'h1', 'h2', 'h3'
+      ]);
+      const blockedTags = new Set(['script', 'style', 'iframe', 'object', 'svg', 'math']);
+
+      const renderNode = (node, key) => {
+        if (node.nodeType === Node.TEXT_NODE) return node.textContent;
+        if (node.nodeType !== Node.ELEMENT_NODE) return null;
+
+        const tag = node.tagName.toLowerCase();
+        if (blockedTags.has(tag)) return null;
+        const children = Array.from(node.childNodes).map((child, index) => renderNode(child, `${key}-${index}`));
+        if (!allowedTags.has(tag)) return children;
+
+        const Component = tag === 'b' ? 'strong'
+          : tag === 'i' ? 'em'
+            : tag === 'del' ? 's'
+              : /^h[123]$/.test(tag) ? 'h3'
+                : tag;
+        const textAlign = ['left', 'center', 'right', 'justify'].includes(node.style.textAlign)
+          ? node.style.textAlign
+          : undefined;
+        return (
+          <Component key={key} style={textAlign ? { textAlign } : undefined}>
+            {children}
+          </Component>
+        );
+      };
+
+      return Array.from(body.childNodes).map((node, index) => renderNode(node, `article-${index}`));
+    }
+
+    function RichTextEditor({ value, onChange, placeholder, onBlur }) {
+      const editorRef = useRef(null);
+      const toolbarItems = [
+        { label: 'B', title: 'Bold', command: 'bold', className: 'font-bold' },
+        { label: 'I', title: 'Italic', command: 'italic', className: 'italic' },
+        { label: 'U', title: 'Underline', command: 'underline', className: 'underline' },
+        { label: 'S', title: 'Strikethrough', command: 'strikeThrough', className: 'line-through' },
+        { label: 'H', title: 'Heading', command: 'formatBlock', value: 'h3', className: 'font-bold' },
+        { label: 'P', title: 'Paragraph', command: 'formatBlock', value: 'p' },
+        { label: '• ≡', title: 'Bulleted list', command: 'insertUnorderedList' },
+        { label: '1. ≡', title: 'Numbered list', command: 'insertOrderedList' },
+        { label: '≡', title: 'Align left', command: 'justifyLeft' },
+        { label: '☷', title: 'Align center', command: 'justifyCenter' },
+        { label: '☰', title: 'Align right', command: 'justifyRight' }
+      ];
+
+      useEffect(() => {
+        const content = normalizeRichTextHtml(value);
+        if (editorRef.current && normalizeRichTextHtml(editorRef.current.innerHTML) !== content) {
+          editorRef.current.innerHTML = content;
+        }
+      }, [value]);
+
+      const applyFormat = (command, commandValue) => {
+        editorRef.current?.focus();
+        document.execCommand(command, false, commandValue || null);
+        onChange(editorRef.current?.innerHTML || '');
+      };
+
+      return (
+        <div className="overflow-hidden rounded-xl border border-amber-300 bg-white dark:bg-nightCard">
+          <div className="flex flex-wrap gap-1 border-b border-amber-200 p-1.5 dark:border-emerald-800" role="toolbar" aria-label="Text formatting">
+            {toolbarItems.map(item => (
+              <button
+                key={item.title}
+                type="button"
+                title={item.title}
+                aria-label={item.title}
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => applyFormat(item.command, item.value)}
+                className={`min-w-8 rounded-md px-2 py-1.5 text-xs text-slate-700 hover:bg-amber-100 dark:text-slate-100 dark:hover:bg-emerald-900 ${item.className || ''}`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <div
+            ref={editorRef}
+            contentEditable
+            suppressContentEditableWarning
+            role="textbox"
+            aria-label={placeholder}
+            aria-multiline="true"
+            data-placeholder={placeholder}
+            onInput={event => onChange(event.currentTarget.innerHTML)}
+            onBlur={onBlur}
+            onPaste={event => {
+              event.preventDefault();
+              document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
+            }}
+            className="rich-text-content min-h-28 whitespace-pre-wrap px-3 py-2 text-xs outline-none empty:before:content-[attr(data-placeholder)] empty:before:text-slate-400"
+          />
+        </div>
+      );
+    }
+
     // ==================== 6. MAIN REACT APP ====================
     function IslamicPortalApp() {
       const bootNow = new Date();
@@ -1275,9 +1471,11 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
         setAiLoadingField('article');
         try {
           const title = await translateText(newDocTitle.trim(), uiLang);
-          const body = newDocBody.trim()
-            ? await translateText(newDocBody.trim(), uiLang)
+          const bodyText = richTextToPlainText(newDocBody).trim();
+          const body = bodyText
+            ? await translateText(bodyText, uiLang)
             : { hi: '', ur: '', en: '' };
+          if (bodyText) body[uiLang] = newDocBody;
           const next = [
             { id: Date.now(), title, date: topDates.english, body },
             ...wordDocs
@@ -1640,7 +1838,8 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
 
           const version = (translationVersionsRef.current.get(cellId) || 0) + 1;
           translationVersionsRef.current.set(cellId, version);
-          if (!text.trim() || !/[\p{L}]/u.test(text)) {
+          const translationText = key === 'desc' ? richTextToPlainText(text) : text;
+          if (!translationText.trim() || !/[\p{L}]/u.test(translationText)) {
             dirtyTranslationCellsRef.current.delete(cellId);
             translationTimersRef.current.delete(cellId);
             return;
@@ -1652,8 +1851,8 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
             dirtyTranslationCellsRef.current.delete(cellId);
 
             try {
-              const sourceLanguage = detectTextLanguage(text);
-              const translations = await translateText(text, sourceLanguage);
+              const sourceLanguage = detectTextLanguage(translationText);
+              const translations = await translateText(translationText, sourceLanguage);
               if (translationVersionsRef.current.get(cellId) !== version) return;
 
               const currentRows = sheetRowsRef.current[storageKey] || [];
@@ -1900,7 +2099,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                             if (col.key === 'desc') {
                               return (
                                 <td key={col.key} className="p-2 border-r border-amber-200/50">
-                                  <textarea rows="2" value={v} onChange={e => updateCell(r.id, col.key, e.target.value)} onBlur={() => translateCellOnBlur(r.id, col.key)} className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-nightCard border border-amber-400 text-xs" />
+                                  <RichTextEditor value={v} onChange={value => updateCell(r.id, col.key, value)} onBlur={() => translateCellOnBlur(r.id, col.key)} placeholder={hint(uiLang === 'hi' ? 'detailHi' : uiLang === 'ur' ? 'detailUr' : 'detailEn')} />
                                 </td>
                               );
                             }
@@ -1933,7 +2132,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                             );
                           }
                           if (col.key === 'desc') {
-                            return <td key={col.key} className="px-3 py-2.5 border-r border-amber-200/50 leading-snug break-words">{v}</td>;
+                            return <td key={col.key} className="rich-text-content px-3 py-2.5 border-r border-amber-200/50 leading-snug break-words">{renderRichText(v)}</td>;
                           }
                           return (
                             <td key={col.key} className={`px-3 py-2.5 border-r border-amber-200/50 ${col.key === 'topic' ? 'font-bold text-emerald-950 dark:text-amber-200 min-w-[180px]' : ''}`}>
@@ -3054,7 +3253,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                       {isAdmin && (
                         <div className="bg-parchment dark:bg-emerald-950/60 p-3.5 rounded-xl border border-amber-400 space-y-2">
                           <input type="text" value={newDocTitle} onChange={e => setNewDocTitle(e.target.value)} placeholder={hint('articleTitle')} className="w-full px-3 py-2 rounded-xl bg-white dark:bg-nightCard border border-amber-300 text-xs font-bold" />
-                          <textarea rows="3" value={newDocBody} onChange={e => setNewDocBody(e.target.value)} placeholder={hint('articleBody')} className="w-full px-3 py-2 rounded-xl bg-white dark:bg-nightCard border border-amber-300 text-xs" />
+                          <RichTextEditor value={newDocBody} onChange={setNewDocBody} placeholder={hint('articleBody')} />
                           <button type="button" disabled={aiLoadingField === 'article'} onClick={publishArticle} className="w-full py-2 rounded-xl bg-emeraldDeep text-white text-xs font-bold disabled:opacity-60">
                             {aiLoadingField === 'article' ? '⏳ Translating and publishing...' : 'Publish Article'}
                           </button>
@@ -3065,7 +3264,7 @@ import { computeQiblaBearing, getCardinalDirection, getCompassHeading } from './
                           <div className="flex justify-between text-xs font-extrabold text-emerald-900 dark:text-amber-300">
                             <span>{tVal(d.title)}</span><span>{d.date}</span>
                           </div>
-                          <p className="text-xs sm:text-sm mt-1.5">{tVal(d.body)}</p>
+                          <div className="rich-text-content text-xs sm:text-sm mt-1.5">{renderRichText(tVal(d.body))}</div>
                         </div>
                       ))}
                     </div>
